@@ -1,0 +1,8 @@
+{
+  "name": "Hearth & Hollow",
+  "description": "A 2D pixel-art blacksmithing and cave mining adventure. Mine ores beneath your back garden, battle cavern monsters, and forge stronger weapons and pickaxes to reach the deepest veins.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

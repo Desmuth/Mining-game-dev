@@ -1,0 +1,600 @@
+import { useEffect, useRef, useState } from 'react';
+import { BackpackModal } from './components/BackpackModal';
+import { ForgeModal } from './components/ForgeModal';
+import { FurnaceModal } from './components/FurnaceModal';
+import { GameHud } from './components/GameHud';
+import { GameOverModal } from './components/GameOverModal';
+import { GemForgeModal } from './components/GemForgeModal';
+import { NeighborModal } from './components/NeighborModal';
+import { PauseModal } from './components/PauseModal';
+import { SaveSlotsModal, type SaveSlotsModalMode } from './components/SaveSlotsModal';
+import { SettingsModal } from './components/SettingsModal';
+import { TitleScreen } from './components/TitleScreen';
+import { TouchControls } from './components/TouchControls';
+import {
+  EMPTY_INVENTORY,
+  STARTER_ARMOR,
+  STARTER_PICKAXE,
+  STARTER_WEAPON,
+} from './game/data';
+import { detectTouchMobileDevice } from './game/device';
+import { GameEngine } from './game/engine';
+import { DEFAULT_FORGE_UPGRADES } from './game/logic';
+import type {
+  CrucibleIngredient,
+  ForgedAlloy,
+  ForgedGearItem,
+  HudSnapshot,
+  OreId,
+  ToolSlot,
+} from './game/types';
+
+const INITIAL_HUD: HudSnapshot = {
+  phase: 'title',
+  zone: 'surface',
+  depth: 1,
+  entryDepth: 1,
+  biomeName: 'Garden Smithy',
+  hp: 85,
+  maxHp: 85,
+  activeTool: 'pickaxe',
+  weapon: { ...STARTER_WEAPON },
+  pickaxe: { ...STARTER_PICKAXE },
+  armor: { ...STARTER_ARMOR },
+  stash: EMPTY_INVENTORY(),
+  satchel: EMPTY_INVENTORY(),
+  alloys: [],
+  essences: 0,
+  satchelEssences: 0,
+  gems: [],
+  satchelGems: [],
+  gold: 0,
+  backpackGear: [],
+  upgrades: DEFAULT_FORGE_UPGRADES(),
+  forgeOpen: false,
+  furnaceOpen: false,
+  gemModalOpen: false,
+  backpackOpen: false,
+  settingsOpen: false,
+  settings: {
+    screenShake: true,
+    soundEnabled: true,
+    autoGodHit: false,
+    autoWhiteHot: false,
+    autoBullseyeQuench: false,
+    unbreakableGear: false,
+    guaranteedOrbitReturn: false,
+    santaTheme: false,
+  },
+  muted: false,
+  prompt: null,
+  toastText: null,
+  livingEnemiesCount: 0,
+  activeBoss: null,
+  lastDeathLostOres: 0,
+  defeatedBossDepths: [],
+  rollCooldown: 0,
+  rollMaxCooldown: 2,
+  abilityCooldown: 0,
+  abilityMaxCooldown: 5,
+  neighborModalOpen: false,
+  activeNeighbor: null,
+  saveSlots: [],
+  stats: {
+    maxDepthReached: 1,
+    oresMined: 0,
+    monstersDefeated: 0,
+    itemsForged: 0,
+    alloysSmelted: 0,
+    essencesCollected: 0,
+    gemsFound: 0,
+  },
+};
+
+export default function App() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [hasSave, setHasSave] = useState(false);
+  const [isTouchDevice, setIsTouchDevice] = useState(() => detectTouchMobileDevice());
+  const [backpackTab, setBackpackTab] = useState<'inventory' | 'upgrades'>('inventory');
+  const [saveSlotsModalMode, setSaveSlotsModalMode] = useState<SaveSlotsModalMode | null>(null);
+
+  useEffect(() => {
+    const syncDevice = () => setIsTouchDevice(detectTouchMobileDevice());
+    syncDevice();
+    const mql = window.matchMedia?.('(pointer: coarse)');
+    mql?.addEventListener?.('change', syncDevice);
+    return () => {
+      mql?.removeEventListener?.('change', syncDevice);
+    };
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const engine = new GameEngine(canvas, (snapshot) => {
+      setHud(snapshot);
+    });
+    engineRef.current = engine;
+    setHasSave(engine.hasSavedProgress());
+    engine.startLoop();
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      engine.startGame(false);
+    }
+
+    return () => {
+      engine.destroy();
+      engineRef.current = null;
+    };
+  }, []);
+
+  const handleContinue = () => {
+    engineRef.current?.startGame(false);
+  };
+
+  const handleNewGame = () => {
+    if (engineRef.current?.hasSavedProgress()) {
+      setSaveSlotsModalMode('archive_new_game');
+      return;
+    }
+    engineRef.current?.startGame(true);
+    setHasSave(false);
+  };
+
+  const handleConfirmArchiveNewGame = (saveName: string, replaceSlotId?: string) => {
+    engineRef.current?.archiveAndStartNewGame(saveName, replaceSlotId);
+    setHasSave(false);
+    setSaveSlotsModalMode(null);
+  };
+
+  const handleSaveCurrentToSlot = (saveName: string, replaceSlotId?: string) => {
+    engineRef.current?.saveCurrentToSlot(saveName, replaceSlotId);
+  };
+
+  const handleLoadSaveSlot = (slotId: string) => {
+    const ok = engineRef.current?.loadSaveSlot(slotId) ?? false;
+    if (ok) {
+      setHasSave(engineRef.current?.hasSavedProgress() ?? false);
+      setSaveSlotsModalMode(null);
+    }
+  };
+
+  const handleRenameSaveSlot = (slotId: string, newName: string) => {
+    engineRef.current?.renameSaveSlotById(slotId, newName);
+  };
+
+  const handleDeleteSaveSlot = (slotId: string) => {
+    engineRef.current?.deleteSaveSlotById(slotId);
+  };
+
+  const handleSelectTool = (tool: ToolSlot) => {
+    engineRef.current?.setActiveTool(tool);
+  };
+
+  const handleInteract = () => {
+    engineRef.current?.interact();
+  };
+
+  const handleRopeHome = () => {
+    engineRef.current?.triggerRopeHome();
+  };
+
+  const handleRoll = () => {
+    engineRef.current?.triggerRoll();
+  };
+
+  const handleAbility = () => {
+    engineRef.current?.triggerWeaponAbility();
+  };
+
+  const handleOpenForge = () => {
+    engineRef.current?.setForgeOpen(true);
+  };
+
+  const handleCloseForge = () => {
+    engineRef.current?.setForgeOpen(false);
+  };
+
+  const handleOpenFurnace = () => {
+    engineRef.current?.setFurnaceOpen(true);
+  };
+
+  const handleCloseFurnace = () => {
+    engineRef.current?.setFurnaceOpen(false);
+  };
+
+  const handleOpenGems = () => {
+    engineRef.current?.setGemModalOpen(true);
+  };
+
+  const handleCloseGems = () => {
+    engineRef.current?.setGemModalOpen(false);
+  };
+
+  const handleOpenBackpack = (initialTab: 'inventory' | 'upgrades' = 'inventory') => {
+    setBackpackTab(initialTab);
+    engineRef.current?.setBackpackOpen(true);
+  };
+
+  const handleCloseBackpack = () => {
+    engineRef.current?.setBackpackOpen(false);
+  };
+
+  const handleStoreInBackpack = (item: ForgedGearItem) => {
+    if (engineRef.current?.storeForgedInBackpack(item)) {
+      setHasSave(true);
+    }
+  };
+
+  const handleEquipBackpackGear = (index: number) => {
+    if (engineRef.current?.equipBackpackGear(index)) {
+      setHasSave(true);
+    }
+  };
+
+  const handleSellOre = (oreId: OreId, amount: number) => {
+    if (engineRef.current?.sellOre(oreId, amount)) {
+      setHasSave(true);
+    }
+  };
+
+  const handleSellBackpackGear = (index: number) => {
+    if (engineRef.current?.sellBackpackGear(index)) {
+      setHasSave(true);
+    }
+  };
+
+  const handleUpgradeStation = (station: 'anvil' | 'hammer' | 'bellows') => {
+    if (engineRef.current?.upgradeForgeStation(station)) {
+      setHasSave(true);
+    }
+  };
+
+  const handleUpgradeBagGem = (gemId: string) => {
+    if (engineRef.current?.upgradeBagGem(gemId)) {
+      setHasSave(true);
+    }
+  };
+
+  const handleUpgradeWeaponGem = () => {
+    if (engineRef.current?.upgradeWeaponGem()) {
+      setHasSave(true);
+    }
+  };
+
+  const handleFuseGem = (gemId: string) => {
+    if (engineRef.current?.fuseGem(gemId)) {
+      setHasSave(true);
+    }
+  };
+
+  const handleEvolveBagGem = (gemId: string) => {
+    if (engineRef.current?.evolveBagGem(gemId)) {
+      setHasSave(true);
+    }
+  };
+
+  const handleEvolveWeaponGem = () => {
+    if (engineRef.current?.evolveWeaponGem()) {
+      setHasSave(true);
+    }
+  };
+
+  const handleSmeltAlloy = (selectedOres: OreId[]): ForgedAlloy | null => {
+    const alloy = engineRef.current?.smeltAlloyAtFurnace(selectedOres) ?? null;
+    if (alloy) setHasSave(true);
+    return alloy;
+  };
+
+  const handleStartForge = (ingredients: CrucibleIngredient[]) => {
+    const ok = engineRef.current?.startForgeSession(ingredients) ?? false;
+    if (ok) setHasSave(true);
+    return ok;
+  };
+
+  const handleCompleteForge = (item: ForgedGearItem) => {
+    engineRef.current?.recordForgeComplete(item, false);
+    setHasSave(true);
+  };
+
+  const handleOrbitLost = (lostBlueprint: ForgedGearItem) => {
+    engineRef.current?.recordOrbitLost(lostBlueprint);
+    setHasSave(true);
+  };
+
+  const handleOverheatForge = (salvagedAlloys: ForgedAlloy[]) => {
+    engineRef.current?.recordForgeOverheat(salvagedAlloys);
+    setHasSave(true);
+  };
+
+  const handleEquipForged = (item: ForgedGearItem) => {
+    engineRef.current?.equipForgedItem(item, true);
+    setHasSave(true);
+  };
+
+  const handleToggleMute = () => {
+    engineRef.current?.toggleMute();
+  };
+
+  const handlePause = () => {
+    engineRef.current?.setPaused(true);
+  };
+
+  const handleResume = () => {
+    engineRef.current?.setPaused(false);
+  };
+
+  const handleTitle = () => {
+    setHasSave(engineRef.current?.hasSavedProgress() ?? false);
+    engineRef.current?.returnToTitle();
+  };
+
+  const handleWakeAtHearth = () => {
+    engineRef.current?.wakeAtHearth();
+  };
+
+  const handleOpenSettings = () => {
+    engineRef.current?.setSettingsOpen(true);
+  };
+
+  const handleCloseSettings = () => {
+    engineRef.current?.setSettingsOpen(false);
+  };
+
+  const handleToggleScreenShake = (enabled: boolean) => {
+    engineRef.current?.setScreenShake(enabled);
+  };
+
+  const handleToggleSound = (enabled: boolean) => {
+    engineRef.current?.setSoundEnabled(enabled);
+  };
+
+  const handleToggleAutoGodHit = (enabled: boolean) => {
+    engineRef.current?.setAutoGodHit(enabled);
+  };
+
+  const handleToggleAutoWhiteHot = (enabled: boolean) => {
+    engineRef.current?.setAutoWhiteHot(enabled);
+  };
+
+  const handleToggleAutoBullseyeQuench = (enabled: boolean) => {
+    engineRef.current?.setAutoBullseyeQuench(enabled);
+  };
+
+  const handleToggleUnbreakableGear = (enabled: boolean) => {
+    engineRef.current?.setUnbreakableGear(enabled);
+  };
+
+  const handleToggleGuaranteedOrbitReturn = (enabled: boolean) => {
+    engineRef.current?.setGuaranteedOrbitReturn(enabled);
+  };
+
+  const handleToggleSantaTheme = (enabled: boolean) => {
+    engineRef.current?.setSantaTheme(enabled);
+  };
+
+  const handleCloseNeighborModal = () => {
+    engineRef.current?.setNeighborModalOpen(false);
+  };
+
+  const handleFulfillNeighbor = (
+    source: 'backpack' | 'weapon' | 'pickaxe' | 'armor',
+    backpackIndex?: number,
+  ) => {
+    engineRef.current?.fulfillNeighborRequest(source, backpackIndex);
+  };
+
+  const handleDismissNeighbor = () => {
+    engineRef.current?.dismissNeighborRequest();
+  };
+
+  const handleSetEntryDepth = (depth: number) => {
+    engineRef.current?.setEntryDepth(depth);
+  };
+
+  const handleRedeemCode = (code: string) => {
+    const res = engineRef.current?.redeemCode(code) ?? {
+      ok: false,
+      code: '',
+      nextStash: hud.stash,
+      nextSettings: hud.settings,
+      nextGems: hud.gems,
+      nextEssences: hud.essences,
+      nextMaxDepthReached: hud.stats.maxDepthReached,
+      message: 'Engine not ready.',
+    };
+    if (res.ok) {
+      setHasSave(engineRef.current?.hasSavedProgress() ?? false);
+    }
+    return res;
+  };
+
+  const handleTouchMove = (x: number, y: number) => {
+    engineRef.current?.setTouchMove(x, y);
+  };
+
+  const handleTouchAttackHeld = (held: boolean) => {
+    engineRef.current?.setTouchAttackHeld(held);
+  };
+
+  return (
+    <main className="relative w-full h-full overflow-hidden bg-[#120e14]">
+      <canvas
+        ref={canvasRef}
+        tabIndex={0}
+        data-testid="game-canvas"
+        aria-label="Hearth and Hollow 2D pixel game canvas"
+        className="block w-full h-full pixel-canvas outline-none cursor-crosshair touch-none"
+      />
+
+      {hud.phase === 'title' && (
+        <TitleScreen
+          hasSavedProgress={hasSave}
+          maxDepthReached={hud.stats.maxDepthReached}
+          saveSlotCount={(hud.saveSlots ?? []).length}
+          isTouchDevice={isTouchDevice}
+          onContinue={handleContinue}
+          onNewGame={handleNewGame}
+          onOpenSaveSlots={() => setSaveSlotsModalMode('manage')}
+          onOpenSettings={handleOpenSettings}
+        />
+      )}
+
+      {hud.phase === 'playing' && (
+        <GameHud
+          hud={hud}
+          isTouchDevice={isTouchDevice}
+          onSelectTool={handleSelectTool}
+          onRoll={handleRoll}
+          onAbility={handleAbility}
+          onInteract={handleInteract}
+          onRopeHome={handleRopeHome}
+          onOpenForge={handleOpenForge}
+          onOpenFurnace={handleOpenFurnace}
+          onOpenGems={handleOpenGems}
+          onOpenBackpack={() => handleOpenBackpack('inventory')}
+          onOpenSettings={handleOpenSettings}
+          onToggleMute={handleToggleMute}
+          onPause={handlePause}
+        />
+      )}
+
+      {hud.phase === 'playing' &&
+        !hud.forgeOpen &&
+        !hud.furnaceOpen &&
+        !hud.gemModalOpen &&
+        !hud.backpackOpen &&
+        !hud.settingsOpen &&
+        isTouchDevice && (
+        <TouchControls
+          hud={hud}
+          onMove={handleTouchMove}
+          onAttackHeld={handleTouchAttackHeld}
+          onRoll={handleRoll}
+          onAbility={handleAbility}
+          onSelectTool={handleSelectTool}
+          onInteract={handleInteract}
+          onRopeHome={handleRopeHome}
+        />
+      )}
+
+      {hud.phase === 'playing' && hud.furnaceOpen && (
+        <FurnaceModal
+          hud={hud}
+          onSmeltAlloy={handleSmeltAlloy}
+          onSwitchToAnvil={handleOpenForge}
+          onClose={handleCloseFurnace}
+        />
+      )}
+
+      {hud.phase === 'playing' && hud.gemModalOpen && (
+        <GemForgeModal
+          hud={hud}
+          onUpgradeBagGem={handleUpgradeBagGem}
+          onUpgradeWeaponGem={handleUpgradeWeaponGem}
+          onEvolveBagGem={handleEvolveBagGem}
+          onEvolveWeaponGem={handleEvolveWeaponGem}
+          onFuseGem={handleFuseGem}
+          onSwitchToAnvil={handleOpenForge}
+          onClose={handleCloseGems}
+        />
+      )}
+
+      {hud.phase === 'playing' && hud.backpackOpen && (
+        <BackpackModal
+          hud={hud}
+          initialTab={backpackTab}
+          onEquipGear={handleEquipBackpackGear}
+          onSellGear={handleSellBackpackGear}
+          onSellOre={handleSellOre}
+          onUpgradeStation={handleUpgradeStation}
+          onOpenForge={handleOpenForge}
+          onClose={handleCloseBackpack}
+        />
+      )}
+
+      {hud.phase === 'playing' && hud.forgeOpen && (
+        <ForgeModal
+          hud={hud}
+          onStartForge={handleStartForge}
+          onCompleteForge={handleCompleteForge}
+          onOrbitLost={handleOrbitLost}
+          onOverheatForge={handleOverheatForge}
+          onEquipItem={handleEquipForged}
+          onStoreInBackpack={handleStoreInBackpack}
+          onSwitchToFurnace={handleOpenFurnace}
+          onSwitchToGems={handleOpenGems}
+          onOpenUpgrades={() => handleOpenBackpack('upgrades')}
+          onClose={handleCloseForge}
+        />
+      )}
+
+      {hud.neighborModalOpen && hud.activeNeighbor && (
+        <NeighborModal
+          neighbor={hud.activeNeighbor}
+          hud={hud}
+          onFulfill={handleFulfillNeighbor}
+          onDismiss={handleDismissNeighbor}
+          onClose={handleCloseNeighborModal}
+        />
+      )}
+
+      {hud.phase === 'paused' && (
+        <PauseModal
+          saveSlotCount={(hud.saveSlots ?? []).length}
+          onResume={handleResume}
+          onOpenSaveSlots={() => setSaveSlotsModalMode('manage')}
+          onOpenSettings={handleOpenSettings}
+          onRestart={handleNewGame}
+          onTitle={handleTitle}
+        />
+      )}
+
+      {hud.phase === 'gameover' && (
+        <GameOverModal
+          hud={hud}
+          onWakeAtHearth={handleWakeAtHearth}
+          onNewRun={handleNewGame}
+        />
+      )}
+
+      {hud.settingsOpen && (
+        <SettingsModal
+          settings={hud.settings}
+          entryDepth={hud.entryDepth ?? 1}
+          maxDepthReached={hud.stats.maxDepthReached}
+          onToggleScreenShake={handleToggleScreenShake}
+          onToggleSound={handleToggleSound}
+          onToggleAutoGodHit={handleToggleAutoGodHit}
+          onToggleAutoWhiteHot={handleToggleAutoWhiteHot}
+          onToggleAutoBullseyeQuench={handleToggleAutoBullseyeQuench}
+          onToggleUnbreakableGear={handleToggleUnbreakableGear}
+          onToggleGuaranteedOrbitReturn={handleToggleGuaranteedOrbitReturn}
+          onToggleSantaTheme={handleToggleSantaTheme}
+          onSetEntryDepth={handleSetEntryDepth}
+          onRedeemCode={handleRedeemCode}
+          onClose={handleCloseSettings}
+        />
+      )}
+
+      {saveSlotsModalMode && (
+        <SaveSlotsModal
+          mode={saveSlotsModalMode}
+          saveSlots={hud.saveSlots ?? []}
+          canSaveCurrentRun={hasSave || hud.phase === 'playing' || hud.phase === 'paused'}
+          defaultArchiveName={`Depth ${hud.stats.maxDepthReached} Smithy`}
+          onConfirmArchiveNewGame={handleConfirmArchiveNewGame}
+          onSaveCurrentToSlot={handleSaveCurrentToSlot}
+          onLoadSlot={handleLoadSaveSlot}
+          onRenameSlot={handleRenameSaveSlot}
+          onDeleteSlot={handleDeleteSaveSlot}
+          onClose={() => setSaveSlotsModalMode(null)}
+        />
+      )}
+    </main>
+  );
+}

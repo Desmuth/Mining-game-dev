@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Hearth &amp; Hollow — Blacksmith Cave Adventure</title>
+    <meta
+      name="description"
+      content="A 2D pixel-art blacksmithing and cave mining adventure. Mine ores beneath your back garden, battle cavern monsters, and forge stronger weapons and pickaxes."
+    />
+    <meta property="og:title" content="Hearth & Hollow — Blacksmith Cave Adventure" />
+    <meta
+      property="og:description"
+      content="Mine deeper ores beneath your back garden, fight cavern monsters, and forge stronger gear at your anvil."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@500;600;700&family=Silkscreen:wght@400;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body data-state="title" class="bg-[#121015] text-[#f5efe6] overflow-hidden select-none">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <script>
+      let lastTouchEnd = 0;
+      document.addEventListener(
+        'touchend',
+        function (e) {
+          const now = Date.now();
+          if (now - lastTouchEnd <= 300) {
+            e.preventDefault();
+          }
+          lastTouchEnd = now;
+        },
+        { passive: false }
+      );
+      document.addEventListener(
+        'gesturestart',
+        function (e) {
+          e.preventDefault();
+        },
+        { passive: false }
+      );
+    </script>
+  </body>
+</html>

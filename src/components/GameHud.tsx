@@ -1,0 +1,589 @@
+import React from 'react';
+import { Volume2, VolumeX, Pause, Settings, Lock, Backpack, Wind, Zap } from 'lucide-react';
+import { GEMS, LEVELS_PER_REGION, ORES, ORE_ORDER, getLevelInRegion } from '../game/data';
+import {
+  FURNACE_UNLOCK_DEPTH,
+  GEM_SYSTEM_UNLOCK_DEPTH,
+  WEAPON_TYPE_STATS,
+  getGearDurability,
+  getGearMaxDurability,
+  getGemElementalDamage,
+  getPickaxeOreDropRateBonus,
+  getWeaponType,
+  isFurnaceUnlocked,
+  isGemSystemUnlocked,
+} from '../game/logic';
+import type { HudSnapshot, ToolSlot } from '../game/types';
+import {
+  AlloyIngotIcon,
+  ElementGemIcon,
+  EssenceOrbIcon,
+  HeartPixelIcon,
+  OreGemIcon,
+  PickaxeIcon,
+  WeaponIcon,
+} from './PixelIcons';
+
+interface GameHudProps {
+  hud: HudSnapshot;
+  isTouchDevice?: boolean;
+  onSelectTool: (tool: ToolSlot) => void;
+  onRoll: () => void;
+  onAbility: () => void;
+  onInteract: () => void;
+  onRopeHome: () => void;
+  onOpenForge: () => void;
+  onOpenFurnace: () => void;
+  onOpenGems: () => void;
+  onOpenBackpack: () => void;
+  onOpenSettings: () => void;
+  onToggleMute: () => void;
+  onPause: () => void;
+}
+
+export const GameHud: React.FC<GameHudProps> = ({
+  hud,
+  isTouchDevice = false,
+  onSelectTool,
+  onRoll,
+  onAbility,
+  onInteract,
+  onRopeHome,
+  onOpenForge,
+  onOpenFurnace,
+  onOpenGems,
+  onOpenBackpack,
+  onOpenSettings,
+  onToggleMute,
+  onPause,
+}) => {
+  const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
+  const weapon = hud.weapon;
+  const pickaxe = hud.pickaxe;
+
+  const activeInventory = hud.zone === 'cave' ? hud.satchel : hud.stash;
+  const visibleOres = ORE_ORDER.filter((id) => (activeInventory[id] ?? 0) > 0);
+  const alloyCount = hud.zone === 'surface' ? hud.alloys.length : 0;
+  const essenceCount = hud.zone === 'cave' ? hud.satchelEssences : hud.essences;
+  const gemCount = hud.zone === 'cave' ? hud.satchelGems.length : hud.gems.length;
+  const weaponGem = weapon.infusedGem ? GEMS[weapon.infusedGem.type] : null;
+  const weaponElemDmg = weapon.infusedGem ? getGemElementalDamage(weapon.infusedGem) : 0;
+  const pickDropBonusPct = Math.round(getPickaxeOreDropRateBonus(pickaxe) * 100);
+  const weaponDur = getGearDurability(weapon);
+  const weaponMaxDur = getGearMaxDurability(weapon);
+  const pickDur = getGearDurability(pickaxe);
+  const pickMaxDur = getGearMaxDurability(pickaxe);
+  const furnaceUnlocked = isFurnaceUnlocked(hud.stats.maxDepthReached);
+  const gemSystemUnlocked = isGemSystemUnlocked(hud.stats.maxDepthReached);
+  const livingFoes = hud.livingEnemiesCount ?? 0;
+  const weaponType = getWeaponType(weapon);
+  const weaponCfg = WEAPON_TYPE_STATS[weaponType];
+  const abilityShort =
+    weaponType === 'sword'
+      ? 'Dash'
+      : weaponType === 'greataxe'
+        ? 'Spin'
+        : weaponType === 'katana'
+          ? 'Blink'
+          : 'Throw';
+  const armorDrPct = Math.round((hud.armor.damageReduction ?? 0) * 100);
+  const rollCd = hud.rollCooldown ?? 0;
+  const abilityCd = hud.abilityCooldown ?? 0;
+
+  const oreStrip = (
+    <div
+      className={`hearth-panel px-3.5 py-2 pointer-events-auto overflow-x-auto ${
+        isTouchDevice ? 'max-w-[92vw]' : 'max-w-[54vw]'
+      }`}
+    >
+      <div className="flex items-center gap-3">
+        <span className="font-pixel text-[11px] uppercase tracking-widest text-[#d6cec4] whitespace-nowrap">
+          {hud.zone === 'cave' ? 'Satchel' : 'Chest'}
+        </span>
+        {visibleOres.length === 0 && alloyCount === 0 && essenceCount === 0 && gemCount === 0 ? (
+          <span className="text-xs text-[#8f857c] whitespace-nowrap">
+            {hud.zone === 'cave' ? 'Mine ore rocks nearby' : 'No ores stored'}
+          </span>
+        ) : (
+          <div className="flex items-center gap-3">
+            {essenceCount > 0 && (
+              <div
+                title={`${essenceCount} Monster Essence`}
+                className="flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <EssenceOrbIcon className="w-4 h-4" />
+                <span className="text-xs text-[#e9d5ff] hidden md:inline">Essence</span>
+                <span className="font-mono-num text-xs font-bold text-[#f5d0fe]">
+                  {essenceCount}
+                </span>
+              </div>
+            )}
+            {gemCount > 0 && (
+              <div
+                title={`${gemCount} Elemental Gem${gemCount === 1 ? '' : 's'}`}
+                className="flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <ElementGemIcon color="#38bdf8" highlight="#e0f2fe" className="w-4 h-4" />
+                <span className="text-xs text-[#bae6fd] hidden md:inline">Gems</span>
+                <span className="font-mono-num text-xs font-bold text-[#fef3c7]">
+                  {gemCount}
+                </span>
+              </div>
+            )}
+            {alloyCount > 0 && (
+              <div
+                title={`${alloyCount} Smelted Alloy${alloyCount === 1 ? '' : 's'}`}
+                className="flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <AlloyIngotIcon color="#f59e0b" highlight="#fef08a" className="w-4 h-4" />
+                <span className="text-xs text-[#fdba74] hidden md:inline">Alloys</span>
+                <span className="font-mono-num text-xs font-bold text-[#fde68a]">
+                  {alloyCount}
+                </span>
+              </div>
+            )}
+            {visibleOres.map((id) => {
+              const def = ORES[id];
+              return (
+                <div
+                  key={id}
+                  title={def.isFuel ? `${def.name} (Furnace Fuel)` : def.name}
+                  className="flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <OreGemIcon color={def.color} highlight={def.highlight} className="w-4 h-4" />
+                  <span className="text-xs text-[#d6cec4] hidden md:inline">
+                    {def.isFuel ? 'Fuel' : def.shortName}
+                  </span>
+                  <span className="font-mono-num text-xs font-bold text-[#fef3c7]">
+                    {activeInventory[id]}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-2.5 sm:p-4">
+      {/* Top Row: Vitality & Depth (left) + Utility Icons (right) */}
+      <div className="flex items-start justify-between gap-2 sm:gap-3">
+        {/* Top-Left Cluster (+ Satchel tucked underneath on touch devices so bottom corners stay clear for thumbs) */}
+        <div className="flex flex-col items-start gap-2 min-w-0">
+          <div className="hearth-panel px-2.5 py-1.5 sm:px-3 sm:py-2 flex items-center gap-2 sm:gap-3 pointer-events-auto max-w-full">
+            <HeartPixelIcon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+            <div className="w-[74px] sm:w-[155px] shrink-0">
+              <div className="flex items-baseline justify-between gap-1 text-xs">
+                <span className="font-pixel text-[9px] sm:text-[10px] uppercase tracking-wider text-[#d6cec4]">
+                  HP
+                </span>
+                <span className="font-mono-num font-bold text-xs sm:text-sm text-[#fef3c7] whitespace-nowrap">
+                  {hud.hp}/{hud.maxHp}
+                </span>
+              </div>
+              <div className="relative h-2 sm:h-2.5 w-full bg-[#130e14] border border-[#4d3f39] mt-1 overflow-hidden">
+                <div
+                  className="absolute inset-y-0 left-0 bg-[#fca5a5]/50 transition-all duration-500"
+                  style={{ width: `${hpPct}%` }}
+                />
+                <div
+                  className="absolute inset-y-0 left-0 bg-[#dc2626] transition-all duration-100"
+                  style={{ width: `${hpPct}%` }}
+                />
+              </div>
+            </div>
+            {armorDrPct > 0 && (
+              <span
+                data-testid="hud-armor-dr"
+                title={`Equipped armor reduces incoming damage by ${armorDrPct}%`}
+                className="font-mono-num text-[10px] font-bold px-1.5 py-0.5 border border-[#60a5fa]/60 bg-[#0f1c2e] text-[#bae6fd] shrink-0 whitespace-nowrap"
+              >
+                {armorDrPct}% DR
+              </span>
+            )}
+
+            <div className="h-6 sm:h-7 w-[1px] bg-[#4d3f39] shrink-0" aria-hidden="true" />
+
+            <div className="leading-tight min-w-0">
+              <div className="font-pixel text-[9px] sm:text-[10px] uppercase tracking-wider text-[#f59e0b] whitespace-nowrap">
+                {hud.zone === 'surface'
+                  ? 'Surface'
+                  : `D${hud.depth} · Lv ${getLevelInRegion(hud.depth)}/${LEVELS_PER_REGION}`}
+              </div>
+              <div className="text-[11px] sm:text-xs font-semibold text-[#f5efe6] truncate max-w-[110px] sm:max-w-none flex items-center gap-1.5">
+                <span className="truncate">{hud.biomeName}</span>
+                {hud.zone === 'cave' && (
+                  <span
+                    data-testid="hud-living-foes"
+                    className={`font-mono-num text-[10px] px-1.5 py-0.5 border shrink-0 ${
+                      livingFoes > 0
+                        ? 'border-[#ef4444]/60 bg-[#2a1216] text-[#fca5a5]'
+                        : 'border-[#4ade80]/60 bg-[#0f2418] text-[#86efac]'
+                    }`}
+                  >
+                    {livingFoes > 0 ? `${livingFoes} Foes` : 'Cleared'}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {isTouchDevice && oreStrip}
+        </div>
+
+        {/* Top-Right Utility Controls */}
+        <div className="flex items-center gap-2 sm:gap-2.5 pointer-events-auto shrink-0">
+          {!hud.forgeOpen && !hud.furnaceOpen && !hud.gemModalOpen && !hud.backpackOpen && (
+            <button
+              type="button"
+              data-testid="hud-backpack-btn"
+              tabIndex={-1}
+              title="Open Backpack & Station Upgrades [B]"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenBackpack();
+              }}
+              className="hearth-panel px-3.5 py-2.5 sm:px-5 sm:py-3 text-xs sm:text-sm font-pixel text-[#fde047] hover:border-[#fbbf24] transition-colors cursor-pointer whitespace-nowrap flex items-center gap-2"
+            >
+              <Backpack className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+              <span>Bag · {hud.gold}G</span>
+            </button>
+          )}
+          {hud.zone === 'surface' && !hud.forgeOpen && !hud.furnaceOpen && !hud.gemModalOpen && !hud.backpackOpen && (
+            <>
+              <button
+                type="button"
+                data-testid="hud-gems-btn"
+                tabIndex={-1}
+                title={
+                  gemSystemUnlocked
+                    ? 'Open Gem Infusion Pedestal'
+                    : `View Gem Bag (Merging & Infusion unlock at Depth ${GEM_SYSTEM_UNLOCK_DEPTH})`
+                }
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onOpenGems();
+                }}
+                className={`hearth-panel px-3.5 py-2.5 sm:px-5 sm:py-3 text-xs sm:text-sm font-pixel transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                  gemSystemUnlocked
+                    ? 'text-[#e9d5ff] hover:border-[#c084fc]'
+                    : 'text-[#a78bfa]/75 hover:border-[#c084fc]/60'
+                }`}
+              >
+                {!gemSystemUnlocked && <Lock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
+                <span>Gems{gemSystemUnlocked ? '' : ` · D${GEM_SYSTEM_UNLOCK_DEPTH}`}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="hud-furnace-btn"
+                tabIndex={-1}
+                title={
+                  furnaceUnlocked
+                    ? 'Open Alloy Furnace'
+                    : `Alloy Furnace unlocks at Depth ${FURNACE_UNLOCK_DEPTH}`
+                }
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onOpenFurnace();
+                }}
+                className={`hearth-panel px-3.5 py-2.5 sm:px-5 sm:py-3 text-xs sm:text-sm font-pixel transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                  furnaceUnlocked
+                    ? 'text-[#fdba74] hover:border-[#fb923c]'
+                    : 'text-[#9c9188] opacity-75'
+                }`}
+              >
+                {!furnaceUnlocked && <Lock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
+                <span>Furnace{furnaceUnlocked ? '' : ` · D${FURNACE_UNLOCK_DEPTH}`}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="hud-forge-btn"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onOpenForge();
+                }}
+                className="hearth-panel px-4 py-2.5 sm:px-6 sm:py-3 text-xs sm:text-sm font-pixel text-[#fde68a] hover:border-[#f59e0b] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Forge
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={hud.muted ? 'Unmute audio' : 'Mute audio'}
+            title={hud.muted ? 'Unmute [M]' : 'Mute [M]'}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleMute();
+            }}
+            className="hearth-panel w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center text-[#e7ded3] hover:text-[#fde68a] hover:border-[#f59e0b] transition-colors cursor-pointer"
+          >
+            {hud.muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Open settings"
+            title="Settings"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenSettings();
+            }}
+            className="hearth-panel w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center text-[#e7ded3] hover:text-[#fde68a] hover:border-[#f59e0b] transition-colors cursor-pointer"
+          >
+            <Settings className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Pause game"
+            title="Pause [P]"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onPause();
+            }}
+            className="hearth-panel w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center text-[#e7ded3] hover:text-[#fde68a] hover:border-[#f59e0b] transition-colors cursor-pointer"
+          >
+            <Pause className="w-5 h-5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Boss Health Bar on every 5th cave level */}
+      {hud.zone === 'cave' && hud.activeBoss && (
+        <div
+          data-testid="boss-health-bar"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-20 hearth-panel px-3.5 py-2 w-[min(360px,56vw)] pointer-events-none"
+        >
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="font-pixel text-[11px] sm:text-xs text-[#fde047] truncate">
+              {hud.activeBoss.name}
+            </span>
+            <span className="font-mono-num text-[11px] font-bold text-[#fef3c7] shrink-0">
+              {hud.activeBoss.hp}/{hud.activeBoss.maxHp}
+            </span>
+          </div>
+          {hud.activeBoss.title && (
+            <div className="text-[10px] text-[#d6cec4] truncate mt-0.5">
+              {hud.activeBoss.title}
+            </div>
+          )}
+          <div className="h-2.5 w-full bg-[#130e14] border border-[#594a42] mt-1.5 overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-[#dc2626] via-[#f97316] to-[#facc15] transition-all duration-150"
+              style={{
+                width: `${Math.max(0, Math.min(100, (hud.activeBoss.hp / Math.max(1, hud.activeBoss.maxHp)) * 100))}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Transient Event Toast (pinned top-center so central playfield stays clear) */}
+      {hud.toastText && (
+        <div
+          className={`fixed left-1/2 -translate-x-1/2 z-20 hearth-panel px-4 py-1.5 text-xs font-pixel text-[#fde68a] pixel-text-shadow pointer-events-none whitespace-nowrap ${
+            hud.zone === 'cave' && hud.activeBoss ? 'top-20' : 'top-4'
+          }`}
+        >
+          {hud.toastText}
+        </div>
+      )}
+
+      {/* Desktop Bottom Row (hidden on touch devices where TouchControls owns thumb corners) */}
+      {!isTouchDevice && (
+        <div className="flex flex-col sm:flex-row items-center sm:items-end justify-between gap-3">
+          {oreStrip}
+
+          <div className="flex flex-col items-center sm:items-end gap-3 pointer-events-auto">
+            {hud.prompt && (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onInteract();
+                }}
+                className="px-6 py-3.5 bg-[#d97706] hover:bg-[#f59e0b] text-[#140e0a] font-pixel text-sm font-bold border-2 border-[#fef3c7] shadow-lg transition-transform active:translate-y-0.5 cursor-pointer whitespace-nowrap"
+              >
+                [{hud.prompt.keyHint}] {hud.prompt.label}
+              </button>
+            )}
+
+            <div className="flex items-end gap-3">
+              <button
+                type="button"
+                tabIndex={-1}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onSelectTool('weapon');
+                }}
+                className={`${
+                  hud.activeTool === 'weapon' ? 'hearth-slot-active' : 'hearth-slot'
+                } ${weapon.isCosmic ? 'ring-1 ring-[#c084fc]/80 shadow-[0_0_12px_rgba(192,132,252,0.35)]' : ''} px-4 py-3.5 flex items-center gap-3 transition-colors cursor-pointer`}
+              >
+                <span className="font-mono-num text-sm font-bold text-[#f59e0b]">1</span>
+                <WeaponIcon
+                  weaponType={weaponType}
+                  color={weapon.color}
+                  accent={weapon.accentColor}
+                  className="w-7 h-7"
+                />
+                <div className="text-left leading-tight">
+                  <div className="text-sm font-semibold text-[#fef3c7] whitespace-nowrap flex items-center gap-1.5">
+                    <span className={weapon.isCosmic ? 'text-[#f0abfc]' : ''}>{weapon.name}</span>
+                    {weaponGem && weapon.infusedGem && (
+                      <ElementGemIcon
+                        color={weapon.infusedGem.evolved ? weaponGem.evolvedColor : weaponGem.color}
+                        highlight={
+                          weapon.infusedGem.evolved
+                            ? weaponGem.evolvedHighlight
+                            : weaponGem.highlight
+                        }
+                        evolved={Boolean(weapon.infusedGem.evolved)}
+                        className="w-4 h-4 shrink-0"
+                      />
+                    )}
+                  </div>
+                  <div className="text-xs text-[#b9afa5] font-mono-num whitespace-nowrap mt-0.5">
+                    <span className={weapon.isCosmic ? 'text-[#38bdf8] font-bold' : ''}>
+                      {weapon.qualityLabel}
+                    </span>{' '}
+                    · {weapon.damage} DMG
+                    {weaponGem && weaponElemDmg > 0 && (
+                      <span
+                        style={{
+                          color: weapon.infusedGem?.evolved
+                            ? weaponGem.evolvedColor
+                            : weaponGem.color,
+                        }}
+                      >
+                        {' '}
+                        +{weaponElemDmg} {weaponGem.elementLabel}
+                      </span>
+                    )}
+                    {weapon.isCosmic || hud.settings.unbreakableGear ? (
+                      <span className="text-[#c084fc]"> · ∞ Unbreakable</span>
+                    ) : (
+                      <span className={weaponDur <= 8 ? 'text-[#f87171]' : 'text-[#9c9188]'}>
+                        {' '}
+                        · {weaponDur}/{weaponMaxDur} Dur
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onSelectTool('pickaxe');
+                }}
+                className={`${
+                  hud.activeTool === 'pickaxe' ? 'hearth-slot-active' : 'hearth-slot'
+                } ${pickaxe.isCosmic ? 'ring-1 ring-[#c084fc]/80 shadow-[0_0_12px_rgba(192,132,252,0.35)]' : ''} px-4 py-3.5 flex items-center gap-3 transition-colors cursor-pointer`}
+              >
+                <span className="font-mono-num text-sm font-bold text-[#f59e0b]">2</span>
+                <PickaxeIcon color={pickaxe.color} accent={pickaxe.accentColor} className="w-7 h-7" />
+                <div className="text-left leading-tight">
+                  <div className="text-sm font-semibold text-[#fef3c7] whitespace-nowrap">
+                    <span className={pickaxe.isCosmic ? 'text-[#f0abfc]' : ''}>{pickaxe.name}</span>
+                  </div>
+                  <div className="text-xs text-[#b9afa5] font-mono-num whitespace-nowrap mt-0.5">
+                    T{pickaxe.unlockTier} · {pickaxe.minePower} PWR
+                    {pickDropBonusPct > 0 && (
+                      <span className="text-[#4ade80]"> · +{pickDropBonusPct}% Ore</span>
+                    )}
+                    {pickaxe.isCosmic || hud.settings.unbreakableGear ? (
+                      <span className="text-[#c084fc]"> · ∞ Unbreakable</span>
+                    ) : (
+                      <span className={pickDur <= 8 ? 'text-[#f87171]' : 'text-[#9c9188]'}>
+                        {' '}
+                        · {pickDur}/{pickMaxDur} Dur
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                data-testid="hud-roll-btn"
+                tabIndex={-1}
+                disabled={rollCd > 0}
+                title="Dodge Roll with brief i-frames [Shift / R] (2s cooldown)"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onRoll();
+                }}
+                className={`w-21 h-21 sm:w-23 sm:h-23 rounded-full flex flex-col items-center justify-center gap-0.5 border-3 shadow-lg transition-all whitespace-nowrap shrink-0 ${
+                  rollCd > 0
+                    ? 'bg-[#17212b]/85 border-[#475569] text-[#94a3b8] opacity-75 cursor-not-allowed'
+                    : 'bg-[#0369a1] hover:bg-[#0284c7] active:scale-95 border-[#bae6fd] text-[#f0f9ff] shadow-[0_0_18px_rgba(56,189,248,0.4)] cursor-pointer'
+                }`}
+              >
+                <Wind className="w-6 h-6 sm:w-7 sm:h-7" />
+                <span className="font-pixel text-[11px] font-bold leading-none pixel-text-shadow">
+                  Roll
+                </span>
+                <span className="font-mono-num text-[11px] font-bold leading-none mt-0.5">
+                  {rollCd > 0 ? `${rollCd.toFixed(1)}s` : '[Shift]'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="hud-ability-btn"
+                tabIndex={-1}
+                disabled={abilityCd > 0}
+                title={`${weaponCfg.abilityName}: ${weaponCfg.abilityDesc} [F / Right-Click] (5s cooldown)`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onAbility();
+                }}
+                className={`w-21 h-21 sm:w-23 sm:h-23 rounded-full flex flex-col items-center justify-center gap-0.5 border-3 shadow-lg transition-all whitespace-nowrap shrink-0 ${
+                  abilityCd > 0
+                    ? 'bg-[#261c14]/85 border-[#594a42] text-[#a8a29e] opacity-75 cursor-not-allowed'
+                    : 'bg-[#7e22ce] hover:bg-[#9333ea] active:scale-95 border-[#f0abfc] text-[#fef3c7] shadow-[0_0_18px_rgba(192,132,252,0.45)] cursor-pointer'
+                }`}
+              >
+                <Zap className="w-6 h-6 sm:w-7 sm:h-7" />
+                <span className="font-pixel text-[11px] font-bold leading-none pixel-text-shadow">
+                  {abilityShort}
+                </span>
+                <span className="font-mono-num text-[11px] font-bold leading-none mt-0.5">
+                  {abilityCd > 0 ? `${abilityCd.toFixed(1)}s` : '[F]'}
+                </span>
+              </button>
+
+              {hud.zone === 'cave' && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onRopeHome();
+                  }}
+                  title="Climb Escape Rope home with all ores [Q]"
+                  className="hearth-panel px-4 py-3.5 text-xs sm:text-sm font-pixel text-[#bae6fd] hover:border-[#38bdf8] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  [Q] Rope Home
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
