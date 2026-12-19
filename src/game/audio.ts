@@ -491,6 +491,87 @@ class SoundEngine {
       osc.stop(t + 0.22);
     });
   }
+
+  public playSparklingOreFound(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Shimmering crystalline sparkle chime when spotting or cracking a Sparkling Ore
+    [1046.5, 1318.5, 1568.0, 2093.0, 2637.0].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const over = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const t = now + idx * 0.048;
+      osc.type = 'sine';
+      over.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      over.frequency.setValueAtTime(freq * 1.5, t);
+      gain.gain.setValueAtTime(idx === 4 ? 0.11 : 0.085, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+      osc.connect(gain);
+      over.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      over.start(t);
+      osc.stop(t + 0.38);
+      over.stop(t + 0.38);
+    });
+  }
+
+  public playGravityPulse(evolved = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const bass = ctx.createOscillator();
+    const bg = ctx.createGain();
+    bass.type = 'sine';
+    bass.frequency.setValueAtTime(evolved ? 220 : 190, now);
+    bass.frequency.exponentialRampToValueAtTime(52, now + 0.26);
+    bg.gain.setValueAtTime(0.14, now);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    bass.connect(bg).connect(ctx.destination);
+    bass.start(now);
+    bass.stop(now + 0.29);
+
+    const shimmer = ctx.createOscillator();
+    const sg = ctx.createGain();
+    shimmer.type = 'triangle';
+    shimmer.frequency.setValueAtTime(620, now);
+    shimmer.frequency.exponentialRampToValueAtTime(260, now + 0.22);
+    sg.gain.setValueAtTime(0.075, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    shimmer.connect(sg).connect(ctx.destination);
+    shimmer.start(now);
+    shimmer.stop(now + 0.25);
+  }
+
+  public playGravityImplosion(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Brief suction pitch drop then heavy void detonation
+    const boom = ctx.createOscillator();
+    const bg = ctx.createGain();
+    boom.type = 'sawtooth';
+    boom.frequency.setValueAtTime(160, now);
+    boom.frequency.exponentialRampToValueAtTime(36, now + 0.32);
+    bg.gain.setValueAtTime(0.16, now);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    boom.connect(bg).connect(ctx.destination);
+    boom.start(now);
+    boom.stop(now + 0.35);
+
+    const ring = ctx.createOscillator();
+    const rg = ctx.createGain();
+    ring.type = 'triangle';
+    ring.frequency.setValueAtTime(880, now);
+    ring.frequency.exponentialRampToValueAtTime(180, now + 0.22);
+    rg.gain.setValueAtTime(0.11, now);
+    rg.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    ring.connect(rg).connect(ctx.destination);
+    ring.start(now);
+    ring.stop(now + 0.25);
+  }
 }
 
 export const sound = new SoundEngine();

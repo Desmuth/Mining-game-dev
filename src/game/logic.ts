@@ -50,6 +50,12 @@ export const ROLL_SPEED = 365;
 export const WEAPON_ABILITY_COOLDOWN = 5;
 export const MAX_ARMOR_DR = 0.55;
 export const COSMIC_STAT_MULT = 1.2;
+export const SPARKLING_ORE_CHANCE = 0.03;
+export const SPARKLING_ORE_GEM_CHANCE = 0.7;
+export const ONYX_GRAVITY_LOCK_SECONDS = 0.55;
+export const ONYX_PULL_RADIUS = 138;
+export const ZETA_ONYX_PULL_RADIUS = 165;
+export const ZETA_ONYX_IMPLOSION_RADIUS = 122;
 
 export const WEAPON_ORDER: WeaponType[] = ['sword', 'greataxe', 'katana', 'dagger'];
 
@@ -1133,6 +1139,7 @@ export interface RedeemCodeContext {
   weapon?: ForgedGearItem;
   pickaxe?: ForgedGearItem;
   armor?: ForgedGearItem;
+  backpackGear?: ForgedGearItem[];
 }
 
 export interface RedeemCodeResult {
@@ -1146,7 +1153,79 @@ export interface RedeemCodeResult {
   nextWeapon?: ForgedGearItem;
   nextPickaxe?: ForgedGearItem;
   nextArmor?: ForgedGearItem;
+  isMasterGrant?: boolean;
   message: string;
+}
+
+export function createMasterWeapon(
+  targetType: WeaponType,
+  equippedWeapon?: ForgedGearItem,
+  backpackGear: readonly ForgedGearItem[] = [],
+): ForgedGearItem {
+  const candidates: ForgedGearItem[] = [];
+  if (equippedWeapon && equippedWeapon.category === 'weapon') {
+    candidates.push(equippedWeapon);
+  }
+  for (const item of backpackGear) {
+    if (item && item.category === 'weapon') {
+      candidates.push(item);
+    }
+  }
+
+  const sameType = candidates.filter((w) => getWeaponType(w) === targetType);
+  const pool = sameType.length > 0 ? sameType : candidates;
+  const pickBest = (list: ForgedGearItem[]): ForgedGearItem | null => {
+    if (list.length === 0) return null;
+    return [...list].sort((a, b) => {
+      if (b.damage !== a.damage) return b.damage - a.damage;
+      return (b.qualityPoints ?? 0) - (a.qualityPoints ?? 0);
+    })[0];
+  };
+
+  const base = pickBest(pool) ?? computeForgedItem('weapon', ['iron'], 40, [], targetType);
+  const baseType = getWeaponType(base);
+  const baseCfg = WEAPON_TYPE_STATS[baseType];
+  const targetCfg = WEAPON_TYPE_STATS[targetType];
+
+  // Exact copy when matching best weapon of that type; proportional scale if borrowing from another weapon type.
+  const scaledDamage =
+    baseType === targetType
+      ? base.damage
+      : Math.max(1, Math.round((base.damage / baseCfg.damageMult) * targetCfg.damageMult));
+
+  const cleanMat =
+    (base.materialName || 'Forged').replace(/^(Master|Cosmic)\s+/gi, '').trim() || 'Forged';
+  const maxDur = getGearMaxDurability(base);
+
+  return {
+    ...base,
+    id: `master_${targetType}_${Date.now()}_${Math.floor(Math.random() * 100000)}`,
+    category: 'weapon',
+    weaponType: targetType,
+    name: `Master ${cleanMat} ${targetCfg.noun}`,
+    qualityLabel: base.isCosmic ? 'Master · Cosmic' : 'Master',
+    isStarter: false,
+    isMaster: true,
+    damage: scaledDamage,
+    range: targetCfg.range,
+    cooldown: targetCfg.cooldown,
+    durability: maxDur,
+    maxDurability: maxDur,
+  };
+}
+
+export function computeGravityClusterPoint(
+  playerX: number,
+  playerY: number,
+  aimAngle: number,
+  weaponRange: number,
+): { x: number; y: number } {
+  // Always pull monsters in front of the weapon (never directly onto the player's hitbox)
+  const standOff = Math.max(46, Math.round(weaponRange * 0.85));
+  return {
+    x: playerX + Math.cos(aimAngle) * standOff,
+    y: playerY + Math.sin(aimAngle) * standOff,
+  };
 }
 
 export function redeemSecretCode(
@@ -1326,7 +1405,31 @@ export function redeemSecretCode(
       nextEssences: baseEssences,
       nextMaxDepthReached: baseMaxDepth,
       message:
-        'Code BLING redeemed: Added all 4 base gems and all 4 evolved gems to your Gem Pedestal!',
+        `Code BLING redeemed: Added all ${GEM_ORDER.length} base gems and all ${GEM_ORDER.length} evolved gems to your Gem Pedestal!`,
+    };
+  }
+
+  const MASTER_CODE_MAP: Record<string, WeaponType> = {
+    MASTERS: 'sword',
+    MASTERG: 'greataxe',
+    MASTERK: 'katana',
+    MASTERD: 'dagger',
+  };
+  const masterType = MASTER_CODE_MAP[code];
+  if (masterType) {
+    const masterWeapon = createMasterWeapon(masterType, context.weapon, context.backpackGear);
+    const label = WEAPON_TYPE_STATS[masterType].label;
+    return {
+      ok: true,
+      code,
+      nextStash: stash,
+      nextSettings: settings,
+      nextGems: baseGems,
+      nextEssences: baseEssences,
+      nextMaxDepthReached: baseMaxDepth,
+      nextWeapon: masterWeapon,
+      isMasterGrant: true,
+      message: `Code ${code} redeemed: Forged ${masterWeapon.name} (Master ${label} · ZERO ability cooldown)!`,
     };
   }
 
@@ -1766,8 +1869,8 @@ export function rollPickaxeOreDropAmount(
 export function getRockGemDropChance(depth: number): number {
   const clamped = Math.max(1, Math.min(MAX_CAVE_DEPTH, Math.round(depth)));
   const ratio = (clamped - 1) / Math.max(1, MAX_CAVE_DEPTH - 1);
-  // Ultra-rare inside rocks: 0.2% on Depth 1 up to 1.2% on Depth 30 so bosses are the main gem source
-  return Number((0.002 + ratio * 0.01).toFixed(4));
+  // Normal cave rocks drop Lv.1 gems around ~5% (4.5% on Depth 1 up to 6.0% on Depth 30)
+  return Number((0.045 + ratio * 0.015).toFixed(4));
 }
 
 export const BOSS_FIRST_KILL_GEM_CHANCE = 1;
@@ -2513,11 +2616,34 @@ export function generateCaveFloor(depth: number, seed: number): GeneratedCave {
   const rockTarget =
     biome.minRocks + Math.floor(rng() * (biome.maxRocks - biome.minRocks + 1));
 
-  const getOreSelectionWeight = (oreId: OreId, depthRatio: number): number => {
+  const getOreSelectionWeight = (
+    oreId: OreId,
+    depthRatio: number,
+    sparkling = false,
+  ): number => {
     const def = ORES[oreId];
     const rank = def.rarity === 'fuel' ? 0 : RARITY_META[def.rarity].rank;
     const regionProgress = (levelInRegion - 1) / Math.max(1, LEVELS_PER_REGION - 1);
     const depthNudge = 1 + regionProgress * 0.14 + depthRatio * 0.08;
+    if (sparkling) {
+      // Sparkling ore heavily biases loot toward rarer tiers!
+      switch (rank) {
+        case 1:
+          return 0.4;
+        case 2:
+          return 0.65;
+        case 3:
+          return 1.25 * (1 + regionProgress * 0.15);
+        case 4:
+          return 1.15 * depthNudge;
+        case 5:
+          return 0.72 * depthNudge;
+        case 6:
+          return 0.35 * depthNudge;
+        default:
+          return 0.45;
+      }
+    }
     switch (rank) {
       case 1:
         return 1.0; // Common bedrock ore
@@ -2549,15 +2675,20 @@ export function generateCaveFloor(depth: number, seed: number): GeneratedCave {
 
   const buildRockLoot = (
     depthRatio: number,
+    sparkling: boolean,
   ): { drops: OreDropEntry[]; tierRequired: number; maxHp: number } => {
     const pool = [...biome.ores];
     const weights = new Map<OreId, number>();
     for (const id of pool) {
-      weights.set(id, getOreSelectionWeight(id, depthRatio));
+      weights.set(id, getOreSelectionWeight(id, depthRatio, sparkling));
     }
 
     const picked: OreId[] = [];
-    const desiredTypes = pool.length >= 3 && rng() < 0.45 ? 3 : Math.min(2, pool.length);
+    const desiredTypes = sparkling
+      ? Math.min(pool.length, 3)
+      : pool.length >= 3 && rng() < 0.45
+        ? 3
+        : Math.min(2, pool.length);
     let remaining = [...pool];
 
     while (picked.length < desiredTypes && remaining.length > 0) {
@@ -2566,7 +2697,9 @@ export function generateCaveFloor(depth: number, seed: number): GeneratedCave {
       remaining = remaining.filter((id) => id !== chosen);
     }
 
-    const totalAmount = 4 + Math.floor(rng() * 3); // 4 to 6 mixed ores per rare rock
+    const totalAmount = sparkling
+      ? 10 + Math.floor(rng() * 6) // 10 to 15 ores from a Sparkling Ore!
+      : 4 + Math.floor(rng() * 3); // 4 to 6 mixed ores per normal rock
     const counts = new Map<OreId, number>();
     for (const id of picked) {
       counts.set(id, 1);
@@ -2592,10 +2725,12 @@ export function generateCaveFloor(depth: number, seed: number): GeneratedCave {
 
     const avgHp = hpSum / Math.max(1, drops.length);
     const levelHpMult = 1 + (levelInRegion - 1) * 0.07;
-    const maxHp = Math.max(24, Math.round(avgHp * levelHpMult));
+    const maxHp = Math.max(24, Math.round(avgHp * levelHpMult * (sparkling ? 1.15 : 1)));
 
-    // Frequently include 1-2 Coal fuel nuggets inside boulders for Furnace alloy smelting
-    if (rng() < 0.65) {
+    // Frequently include 1-2 Coal fuel nuggets (sparkling drops 2-4 Coal guaranteed!)
+    if (sparkling) {
+      drops.push({ oreId: 'coal', amount: 2 + Math.floor(rng() * 3) });
+    } else if (rng() < 0.65) {
       drops.push({ oreId: 'coal', amount: rng() < 0.35 ? 2 : 1 });
     }
 
@@ -2645,8 +2780,9 @@ export function generateCaveFloor(depth: number, seed: number): GeneratedCave {
       }
 
       const depthRatio = maxDist > 0 ? spot.d / maxDist : 0.5;
-      const loot = buildRockLoot(depthRatio);
-      const gemChance = getRockGemDropChance(depth);
+      const sparkling = rng() < SPARKLING_ORE_CHANCE;
+      const loot = buildRockLoot(depthRatio, sparkling);
+      const gemChance = sparkling ? SPARKLING_ORE_GEM_CHANCE : getRockGemDropChance(depth);
       const gemDrop: GemType | null =
         rng() < gemChance ? GEM_ORDER[Math.floor(rng() * GEM_ORDER.length)] : null;
 
@@ -2662,6 +2798,7 @@ export function generateCaveFloor(depth: number, seed: number): GeneratedCave {
         tierRequired: loot.tierRequired,
         drops: loot.drops,
         gemDrop,
+        sparkling,
         hitFlashTimer: 0,
         shakeTimer: 0,
       });

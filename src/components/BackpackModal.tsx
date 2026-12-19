@@ -245,15 +245,17 @@ export const BackpackModal: React.FC<BackpackModalProps> = ({
                   <div
                     key={eq.category}
                     className={`hearth-slot p-3 ${
-                      eq.isCosmic
-                        ? 'border-[#c084fc]/80 shadow-[0_0_12px_rgba(192,132,252,0.28)]'
-                        : ''
+                      eq.isMaster
+                        ? 'border-[#facc15]/85 shadow-[0_0_12px_rgba(250,204,21,0.3)]'
+                        : eq.isCosmic
+                          ? 'border-[#c084fc]/80 shadow-[0_0_12px_rgba(192,132,252,0.28)]'
+                          : ''
                     }`}
                   >
                     <div className="flex items-center gap-2.5">
                       {renderGearIcon(eq, 'w-6 h-6')}
                       <div className="min-w-0">
-                        <div className="text-[10px] font-pixel uppercase text-[#9c9188] flex items-center gap-1.5">
+                        <div className="text-[10px] font-pixel uppercase text-[#9c9188] flex items-center gap-1.5 flex-wrap">
                           <span>
                             {eq.category === 'weapon'
                               ? WEAPON_TYPE_STATS[getWeaponType(eq)].label
@@ -261,6 +263,11 @@ export const BackpackModal: React.FC<BackpackModalProps> = ({
                                 ? 'Pickaxe'
                                 : 'Armor'}
                           </span>
+                          {eq.isMaster && (
+                            <span className="px-1 py-0.5 bg-[#422006] border border-[#facc15] text-[8px] text-[#fde047]">
+                              MASTER
+                            </span>
+                          )}
                           {eq.isCosmic && (
                             <span className="px-1 py-0.5 bg-[#3b0764] border border-[#c084fc] text-[8px] text-[#f0abfc]">
                               COSMIC · 100
@@ -269,7 +276,11 @@ export const BackpackModal: React.FC<BackpackModalProps> = ({
                         </div>
                         <div
                           className={`text-xs font-semibold truncate ${
-                            eq.isCosmic ? 'text-[#f0abfc]' : 'text-[#fef3c7]'
+                            eq.isMaster
+                              ? 'text-[#fde047]'
+                              : eq.isCosmic
+                                ? 'text-[#f0abfc]'
+                                : 'text-[#fef3c7]'
                           }`}
                         >
                           {eq.name}
@@ -308,9 +319,11 @@ export const BackpackModal: React.FC<BackpackModalProps> = ({
                         key={item.id ?? `${item.name}_${idx}`}
                         data-testid={`backpack-gear-card-${idx}`}
                         className={`hearth-slot p-3 flex flex-col justify-between gap-2 ${
-                          item.isCosmic
-                            ? 'border-[#c084fc]/80 shadow-[0_0_12px_rgba(192,132,252,0.28)]'
-                            : ''
+                          item.isMaster
+                            ? 'border-[#facc15]/85 shadow-[0_0_12px_rgba(250,204,21,0.3)]'
+                            : item.isCosmic
+                              ? 'border-[#c084fc]/80 shadow-[0_0_12px_rgba(192,132,252,0.28)]'
+                              : ''
                         }`}
                       >
                         <div>
@@ -320,11 +333,20 @@ export const BackpackModal: React.FC<BackpackModalProps> = ({
                               <div className="flex items-center gap-1.5 min-w-0">
                                 <span
                                   className={`text-xs font-semibold truncate ${
-                                    item.isCosmic ? 'text-[#f0abfc]' : 'text-[#fef3c7]'
+                                    item.isMaster
+                                      ? 'text-[#fde047]'
+                                      : item.isCosmic
+                                        ? 'text-[#f0abfc]'
+                                        : 'text-[#fef3c7]'
                                   }`}
                                 >
                                   {item.name}
                                 </span>
+                                {item.isMaster && (
+                                  <span className="px-1 py-0.5 bg-[#422006] border border-[#facc15] font-pixel text-[8px] text-[#fde047] shrink-0">
+                                    MASTER
+                                  </span>
+                                )}
                                 {item.isCosmic && (
                                   <span className="px-1 py-0.5 bg-[#3b0764] border border-[#c084fc] font-pixel text-[8px] text-[#f0abfc] shrink-0">
                                     COSMIC

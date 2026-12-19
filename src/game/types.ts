@@ -61,9 +61,9 @@ export type GearCategory = 'weapon' | 'pickaxe' | 'armor';
 
 export type WeaponType = 'sword' | 'greataxe' | 'katana' | 'dagger';
 
-export type GemType = 'ruby' | 'sapphire' | 'emerald' | 'topaz';
+export type GemType = 'ruby' | 'sapphire' | 'emerald' | 'topaz' | 'onyx';
 
-export type GemElement = 'fire' | 'ice' | 'poison' | 'lightning';
+export type GemElement = 'fire' | 'ice' | 'poison' | 'lightning' | 'gravity';
 
 export interface GemDef {
   id: GemType;
@@ -118,6 +118,7 @@ export interface ForgedGearItem {
   maxDurability?: number;
   isStarter?: boolean;
   isCosmic?: boolean;
+  isMaster?: boolean;
   // Weapon stats
   weaponType?: WeaponType;
   damage: number;
@@ -251,6 +252,7 @@ export interface Enemy {
   poisonDps?: number;
   chillTimer?: number;
   freezeTimer?: number;
+  gravityLockTimer?: number;
   dotTickAccum?: number;
   damageReduction?: number;
   isBoss?: boolean;
@@ -273,6 +275,7 @@ export interface OreNode {
   tierRequired: number;
   drops: OreDropEntry[];
   gemDrop?: GemType | null;
+  sparkling?: boolean;
   hitFlashTimer: number;
   shakeTimer: number;
 }

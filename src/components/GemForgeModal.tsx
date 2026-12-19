@@ -282,7 +282,7 @@ export const GemForgeModal: React.FC<GemForgeModalProps> = ({
               )}
             </div>
 
-            {/* 4 Element & Evolution Guide */}
+            {/* 5 Element & Evolution Guide */}
             <div className="hearth-slot p-3.5 space-y-2">
               <div className="font-pixel text-[10px] uppercase tracking-wider text-[#9c9188]">
                 Lv.5 Gem Evolutions

@@ -425,7 +425,13 @@ export const GameHud: React.FC<GameHudProps> = ({
                 }}
                 className={`${
                   hud.activeTool === 'weapon' ? 'hearth-slot-active' : 'hearth-slot'
-                } ${weapon.isCosmic ? 'ring-1 ring-[#c084fc]/80 shadow-[0_0_12px_rgba(192,132,252,0.35)]' : ''} px-4 py-3.5 flex items-center gap-3 transition-colors cursor-pointer`}
+                } ${
+                  weapon.isMaster
+                    ? 'ring-1 ring-[#facc15]/90 shadow-[0_0_14px_rgba(250,204,21,0.4)]'
+                    : weapon.isCosmic
+                      ? 'ring-1 ring-[#c084fc]/80 shadow-[0_0_12px_rgba(192,132,252,0.35)]'
+                      : ''
+                } px-4 py-3.5 flex items-center gap-3 transition-colors cursor-pointer`}
               >
                 <span className="font-mono-num text-sm font-bold text-[#f59e0b]">1</span>
                 <WeaponIcon
@@ -436,7 +442,17 @@ export const GameHud: React.FC<GameHudProps> = ({
                 />
                 <div className="text-left leading-tight">
                   <div className="text-sm font-semibold text-[#fef3c7] whitespace-nowrap flex items-center gap-1.5">
-                    <span className={weapon.isCosmic ? 'text-[#f0abfc]' : ''}>{weapon.name}</span>
+                    <span
+                      className={
+                        weapon.isMaster
+                          ? 'text-[#fde047]'
+                          : weapon.isCosmic
+                            ? 'text-[#f0abfc]'
+                            : ''
+                      }
+                    >
+                      {weapon.name}
+                    </span>
                     {weaponGem && weapon.infusedGem && (
                       <ElementGemIcon
                         color={weapon.infusedGem.evolved ? weaponGem.evolvedColor : weaponGem.color}
@@ -451,7 +467,15 @@ export const GameHud: React.FC<GameHudProps> = ({
                     )}
                   </div>
                   <div className="text-xs text-[#b9afa5] font-mono-num whitespace-nowrap mt-0.5">
-                    <span className={weapon.isCosmic ? 'text-[#38bdf8] font-bold' : ''}>
+                    <span
+                      className={
+                        weapon.isMaster
+                          ? 'text-[#facc15] font-bold'
+                          : weapon.isCosmic
+                            ? 'text-[#38bdf8] font-bold'
+                            : ''
+                      }
+                    >
                       {weapon.qualityLabel}
                     </span>{' '}
                     · {weapon.damage} DMG
@@ -544,17 +568,23 @@ export const GameHud: React.FC<GameHudProps> = ({
                 type="button"
                 data-testid="hud-ability-btn"
                 tabIndex={-1}
-                disabled={abilityCd > 0}
-                title={`${weaponCfg.abilityName}: ${weaponCfg.abilityDesc} [F / Right-Click] (5s cooldown)`}
+                disabled={!weapon.isMaster && abilityCd > 0}
+                title={
+                  weapon.isMaster
+                    ? `${weaponCfg.abilityName}: ${weaponCfg.abilityDesc} [F / Right-Click] (Master: No cooldown!)`
+                    : `${weaponCfg.abilityName}: ${weaponCfg.abilityDesc} [F / Right-Click] (5s cooldown)`
+                }
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onAbility();
                 }}
                 className={`w-21 h-21 sm:w-23 sm:h-23 rounded-full flex flex-col items-center justify-center gap-0.5 border-3 shadow-lg transition-all whitespace-nowrap shrink-0 ${
-                  abilityCd > 0
+                  !weapon.isMaster && abilityCd > 0
                     ? 'bg-[#261c14]/85 border-[#594a42] text-[#a8a29e] opacity-75 cursor-not-allowed'
-                    : 'bg-[#7e22ce] hover:bg-[#9333ea] active:scale-95 border-[#f0abfc] text-[#fef3c7] shadow-[0_0_18px_rgba(192,132,252,0.45)] cursor-pointer'
+                    : weapon.isMaster
+                      ? 'bg-[#a16207] hover:bg-[#ca8a04] active:scale-95 border-[#fef08a] text-[#fefce8] shadow-[0_0_20px_rgba(250,204,21,0.55)] cursor-pointer'
+                      : 'bg-[#7e22ce] hover:bg-[#9333ea] active:scale-95 border-[#f0abfc] text-[#fef3c7] shadow-[0_0_18px_rgba(192,132,252,0.45)] cursor-pointer'
                 }`}
               >
                 <Zap className="w-6 h-6 sm:w-7 sm:h-7" />
@@ -562,7 +592,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   {abilityShort}
                 </span>
                 <span className="font-mono-num text-[11px] font-bold leading-none mt-0.5">
-                  {abilityCd > 0 ? `${abilityCd.toFixed(1)}s` : '[F]'}
+                  {weapon.isMaster ? '∞ [F]' : abilityCd > 0 ? `${abilityCd.toFixed(1)}s` : '[F]'}
                 </span>
               </button>
 

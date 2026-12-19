@@ -2,6 +2,7 @@ import {
   EMPTY_INVENTORY,
   ENEMY_CONFIGS,
   GEMS,
+  GEM_ORDER,
   LEVELS_PER_REGION,
   MAX_CAVE_DEPTH,
   MAX_GEM_LEVEL,
@@ -23,6 +24,8 @@ import {
   MAX_SAVE_SLOTS,
   MAX_STATION_UPGRADE_LEVEL,
   NEIGHBOR_SPAWN_CHANCE_ON_RETURN,
+  ONYX_GRAVITY_LOCK_SECONDS,
+  ONYX_PULL_RADIUS,
   ROLL_COOLDOWN,
   ROLL_DURATION,
   ROLL_IFRAMES,
@@ -30,12 +33,15 @@ import {
   TOPAZ_CHAIN_MAX_TARGETS,
   WEAPON_ABILITY_COOLDOWN,
   WEAPON_TYPE_STATS,
+  ZETA_ONYX_IMPLOSION_RADIUS,
+  ZETA_ONYX_PULL_RADIUS,
   applyCaveDefeat,
   applyCaveTreasureDefeat,
   applyEnemyDamageReduction,
   applyPlayerArmorReduction,
   bankSatchelToStash,
   canDescendCaveFloor,
+  computeGravityClusterPoint,
   computeMiningHit,
   computeWeaponHit,
   consumeGearDurability,
@@ -140,7 +146,7 @@ interface FloatingText {
 
 interface ElementalHazard {
   id: number;
-  kind: 'lava' | 'ice_pillar' | 'toxic_cloud' | 'thunder_cloud';
+  kind: 'lava' | 'ice_pillar' | 'toxic_cloud' | 'thunder_cloud' | 'gravity_pulse' | 'onyx_implosion';
   x: number;
   y: number;
   radius: number;
@@ -329,6 +335,7 @@ export class GameEngine {
     maxLife: number;
   }> = [];
   private hazards: ElementalHazard[] = [];
+  private discoveredSparkleOreIds = new Set<number>();
   private stats: RunStats = {
     maxDepthReached: 1,
     oresMined: 0,
@@ -1227,6 +1234,7 @@ export class GameEngine {
       weapon: this.weapon,
       pickaxe: this.pickaxe,
       armor: this.armor,
+      backpackGear: this.backpackGear,
     });
     if (res.ok) {
       this.stash = res.nextStash;
@@ -1237,7 +1245,16 @@ export class GameEngine {
         ...this.stats,
         maxDepthReached: Math.max(this.stats.maxDepthReached, res.nextMaxDepthReached),
       };
-      if (res.nextWeapon) this.weapon = this.normalizeGearItem(res.nextWeapon);
+      if (res.nextWeapon) {
+        if (res.isMasterGrant && this.weapon && this.weapon.id !== res.nextWeapon.id) {
+          this.backpackGear = [this.weapon, ...this.backpackGear];
+        }
+        this.weapon = this.normalizeGearItem(res.nextWeapon);
+        if (res.isMasterGrant) {
+          this.activeTool = 'weapon';
+          this.abilityCooldown = 0;
+        }
+      }
       if (res.nextPickaxe) this.pickaxe = this.normalizeGearItem(res.nextPickaxe);
       if (res.nextArmor) {
         this.armor = this.normalizeGearItem(res.nextArmor);
@@ -1294,6 +1311,12 @@ export class GameEngine {
         sound.playPickup();
         this.saveToStorage();
         this.showToast('GHOSTY: +999 Monster Essences!');
+      } else if (res.isMasterGrant && res.nextWeapon) {
+        sound.playCosmicChime();
+        this.spawnBurst(this.px, this.py, 26, '#facc15', '#fef9c3');
+        this.addTrauma(0.28);
+        this.saveToStorage();
+        this.showToast(`${res.code}: ${res.nextWeapon.name} (ZERO ability cooldown)!`);
       }
 
       this.hudDirty = true;
@@ -1752,6 +1775,7 @@ export class GameEngine {
     this.projectiles = [];
     this.lightningArcs = [];
     this.hazards = [];
+    this.discoveredSparkleOreIds.clear();
     this.boomerangDaggers = [];
     this.blinkSlashFx = [];
     this.rollTimer = 0;
@@ -1795,6 +1819,7 @@ export class GameEngine {
     this.projectiles = [];
     this.lightningArcs = [];
     this.hazards = [];
+    this.discoveredSparkleOreIds.clear();
     this.boomerangDaggers = [];
     this.blinkSlashFx = [];
     this.rollTimer = 0;
@@ -2473,7 +2498,7 @@ export class GameEngine {
     const wt = getWeaponType(this.weapon);
     const aim = this.getAimDirection();
     this.activeTool = 'weapon';
-    this.abilityCooldown = WEAPON_ABILITY_COOLDOWN;
+    this.abilityCooldown = this.weapon.isMaster ? 0 : WEAPON_ABILITY_COOLDOWN;
     sound.playAbility(wt);
 
     if (wt === 'sword') {
@@ -2598,6 +2623,133 @@ export class GameEngine {
       this.stats.monstersDefeated += 1;
       this.dropMonsterLoot(enemy);
       this.hudDirty = true;
+    }
+    if (gem && gem.type === 'onyx' && rawElem > 0) {
+      const aimAngle = Math.atan2(enemy.y - this.py, enemy.x - this.px);
+      this.triggerOnyxGravityPulse(aimAngle, rawElem, Boolean(gem.evolved));
+    }
+  }
+
+  private triggerOnyxGravityPulse(
+    aimAngle: number,
+    rawElementalDamage: number,
+    evolved: boolean,
+  ): void {
+    const wtCfg = WEAPON_TYPE_STATS[getWeaponType(this.weapon)];
+    const ideal = computeGravityClusterPoint(this.px, this.py, aimAngle, wtCfg.range);
+    // Keep cluster point in front of weapon & outside walls
+    let cx = this.px;
+    let cy = this.py;
+    for (let step = 1; step <= 6; step++) {
+      const tx = this.px + ((ideal.x - this.px) * step) / 6;
+      const ty = this.py + ((ideal.y - this.py) * step) / 6;
+      if (this.isPointBlocked(tx, ty)) break;
+      cx = tx;
+      cy = ty;
+    }
+    // Guarantee cluster stays in front of player hitbox even near walls if possible
+    const pullRadius = evolved ? ZETA_ONYX_PULL_RADIUS : ONYX_PULL_RADIUS;
+    const pulseDmgBase = Math.max(4, Math.round(rawElementalDamage * (evolved ? 0.85 : 0.72)));
+
+    sound.playGravityPulse(evolved);
+    this.addTrauma(evolved ? 0.22 : 0.14);
+
+    // 1. Reflect nearby enemy projectiles back at monsters!
+    for (const pr of this.projectiles) {
+      if (pr.fromPlayer) continue;
+      const dCluster = Math.hypot(pr.x - cx, pr.y - cy);
+      const dPlayer = Math.hypot(pr.x - this.px, pr.y - this.py);
+      if (dCluster <= pullRadius || dPlayer <= 115) {
+        pr.vx = -pr.vx * 1.4;
+        pr.vy = -pr.vy * 1.4;
+        pr.fromPlayer = true;
+        pr.color = evolved ? '#f5d0fe' : '#c7d2fe';
+        pr.life = Math.max(pr.life, 2.0);
+        pr.damage = Math.max(pr.damage, Math.round(rawElementalDamage * 1.35 + pr.damage * 0.85));
+        this.spawnBurst(pr.x, pr.y, 7, pr.color, '#ffffff');
+        this.spawnFloatingText(pr.x, pr.y - 12, 'Reflected!', '#c7d2fe');
+      }
+    }
+
+    // 2. Pull monsters into a tight cluster in front of the weapon & lock attacks for ~0.55s
+    const pulled: Enemy[] = [];
+    for (const target of this.enemies) {
+      if (target.state === 'ko' || target.hp <= 0) continue;
+      const d = Math.hypot(target.x - cx, target.y - cy);
+      if (d <= pullRadius + target.radius) {
+        pulled.push(target);
+      }
+    }
+
+    pulled.forEach((target, idx) => {
+      const ringAng = (idx / Math.max(1, pulled.length)) * Math.PI * 2;
+      const clusterOffset = pulled.length === 1 ? 0 : Math.min(18, 8 + pulled.length * 1.5);
+      let gx = cx + Math.cos(ringAng) * clusterOffset;
+      let gy = cy + Math.sin(ringAng) * clusterOffset;
+      if (this.isPointBlocked(gx, gy)) {
+        gx = cx;
+        gy = cy;
+      }
+      // Pull directly toward cluster point in front of weapon (never onto player hitbox)
+      const pullFactor = target.isBoss ? 0.42 : 0.82;
+      const nextX = target.x + (gx - target.x) * pullFactor;
+      const nextY = target.y + (gy - target.y) * pullFactor;
+      if (!this.isPointBlocked(nextX, nextY)) {
+        target.x = nextX;
+        target.y = nextY;
+      }
+      target.vx = 0;
+      target.vy = 0;
+      target.gravityLockTimer = Math.max(target.gravityLockTimer ?? 0, ONYX_GRAVITY_LOCK_SECONDS);
+      if (target.state === 'windup') {
+        target.state = 'recover';
+        target.stateTimer = Math.max(target.stateTimer, ONYX_GRAVITY_LOCK_SECONDS);
+      }
+
+      const dmg = applyEnemyDamageReduction(pulseDmgBase, target.damageReduction ?? 0);
+      target.hp -= dmg;
+      target.hitFlashTimer = 0.08;
+      this.spawnFloatingText(target.x, target.y - 16, `Pull ${dmg}`, evolved ? '#e879f9' : '#a5b4fc');
+      if (target.hp <= 0) {
+        target.state = 'ko';
+        target.koTimer = 0.3;
+        target.hasToken = false;
+        this.stats.monstersDefeated += 1;
+        this.dropMonsterLoot(target);
+        this.hudDirty = true;
+      }
+    });
+
+    // Visual gravity vortex ring
+    this.hazards.push({
+      id: this.nextEntityId++,
+      kind: 'gravity_pulse',
+      x: cx,
+      y: cy,
+      radius: pullRadius * 0.72,
+      life: 0.4,
+      maxLife: 0.4,
+      tickAccum: 0,
+      dps: 0,
+    });
+    this.spawnBurst(cx, cy, 12, evolved ? '#a855f7' : '#6366f1', '#e0e7ff');
+
+    // 3. Evolved Zeta Onyx: queue an implosion boom once clustered!
+    if (evolved) {
+      const existingImplosions = this.hazards.filter((h) => h.kind === 'onyx_implosion');
+      if (existingImplosions.length < 3) {
+        this.hazards.push({
+          id: this.nextEntityId++,
+          kind: 'onyx_implosion',
+          x: cx,
+          y: cy,
+          radius: ZETA_ONYX_IMPLOSION_RADIUS,
+          life: 0.44,
+          maxLife: 0.44,
+          tickAccum: 0,
+          dps: Math.max(18, Math.round(rawElementalDamage * 1.15)),
+        });
+      }
     }
   }
 
@@ -2911,6 +3063,9 @@ export class GameEngine {
             this.spawnBurst(enemy.x, enemy.y - 24, 14, '#facc15', '#ffffff');
             this.spawnFloatingText(enemy.x, enemy.y - 26, 'Thunder Cloud!', '#fde047');
           }
+        } else if (hit.element === 'gravity') {
+          const aimAngle = Math.atan2(enemy.y - this.py, enemy.x - this.px);
+          this.triggerOnyxGravityPulse(aimAngle, hit.elementalDamage, hit.evolved);
         }
       }
 
@@ -3001,8 +3156,14 @@ export class GameEngine {
   private breakOreNode(index: number): void {
     const ore = this.ores[index];
     this.ores.splice(index, 1);
-    sound.playOreBreak();
-    this.addTrauma(0.28);
+    if (ore.sparkling) {
+      sound.playSparklingOreFound();
+      this.spawnBurst(ore.x, ore.y, 26, '#facc15', '#38bdf8');
+      this.showToast('Sparkling Ore cracked! Jackpot loot!');
+    } else {
+      sound.playOreBreak();
+    }
+    this.addTrauma(ore.sparkling ? 0.36 : 0.28);
     this.hitstopTimer = 0.04;
     this.spawnBurst(ore.x, ore.y, 10, '#94a3b8', '#e2e8f0');
 
@@ -3103,8 +3264,7 @@ export class GameEngine {
       }
 
       if (Math.random() < gemChance) {
-        const gemChoices: GemType[] = ['ruby', 'sapphire', 'emerald', 'topaz'];
-        const gemDrop = gemChoices[Math.floor(Math.random() * gemChoices.length)];
+        const gemDrop = GEM_ORDER[Math.floor(Math.random() * GEM_ORDER.length)];
         const gemDef = GEMS[gemDrop];
         this.spawnBurst(enemy.x, enemy.y, 18, gemDef.color, gemDef.highlight);
         this.pickups.push({
@@ -3135,6 +3295,26 @@ export class GameEngine {
     for (const ore of this.ores) {
       if (ore.hitFlashTimer > 0) ore.hitFlashTimer -= dt;
       if (ore.shakeTimer > 0) ore.shakeTimer -= dt;
+      if (ore.sparkling) {
+        if (Math.random() < dt * 4.5) {
+          this.spawnBurst(
+            ore.x + (Math.random() - 0.5) * 26,
+            ore.y + (Math.random() - 0.5) * 24,
+            1,
+            Math.random() < 0.5 ? '#fde047' : '#7dd3fc',
+            '#ffffff',
+          );
+        }
+        if (
+          !this.discoveredSparkleOreIds.has(ore.id) &&
+          Math.hypot(this.px - ore.x, this.py - ore.y) <= 220
+        ) {
+          this.discoveredSparkleOreIds.add(ore.id);
+          sound.playSparklingOreFound();
+          this.spawnBurst(ore.x, ore.y, 16, '#fde047', '#e0f2fe');
+          this.showToast('Sparkling Ore spotted nearby!');
+        }
+      }
     }
   }
 
@@ -3224,6 +3404,17 @@ export class GameEngine {
       const dist = Math.hypot(dx, dy) || 1;
       const nx = dx / dist;
       const ny = dy / dist;
+
+      const isGravityLocked = Boolean(e.gravityLockTimer && e.gravityLockTimer > 0);
+      if (isGravityLocked) {
+        e.gravityLockTimer = Math.max(0, (e.gravityLockTimer ?? 0) - dt);
+        e.vx = 0;
+        e.vy = 0;
+        // Held briefly in front of the weapon by Onyx gravity pulse — cannot attack during lock
+        if (e.state === 'windup') e.state = 'recover';
+        e.stateTimer = Math.max(e.stateTimer, 0.08);
+        continue;
+      }
 
       const isFrozen = Boolean(e.freezeTimer && e.freezeTimer > 0);
       if (isFrozen) {
@@ -3495,6 +3686,37 @@ export class GameEngine {
       const h = this.hazards[i];
       h.life -= dt;
       if (h.life <= 0) {
+        if (h.kind === 'onyx_implosion') {
+          sound.playGravityImplosion();
+          this.addTrauma(0.38);
+          this.spawnBurst(h.x, h.y, 28, '#a855f7', '#fef08a');
+          this.spawnBurst(h.x, h.y, 18, '#c7d2fe', '#ffffff');
+          this.spawnFloatingText(h.x, h.y - 26, 'IMPLODE!', '#f5d0fe');
+          for (const e of this.enemies) {
+            if (e.state === 'ko' || e.hp <= 0) continue;
+            const d = Math.hypot(e.x - h.x, e.y - h.y);
+            if (d <= h.radius + e.radius * 0.5) {
+              const dmg = applyEnemyDamageReduction(
+                Math.max(18, Math.round(h.dps)),
+                e.damageReduction ?? 0,
+              );
+              e.hp -= dmg;
+              e.hitFlashTimer = 0.1;
+              const ang = Math.atan2(e.y - h.y, e.x - h.x);
+              e.vx = Math.cos(ang) * (e.isBoss ? 110 : 280);
+              e.vy = Math.sin(ang) * (e.isBoss ? 110 : 280);
+              this.spawnFloatingText(e.x, e.y - 18, `Implode ${dmg}`, '#e879f9');
+              if (e.hp <= 0) {
+                e.state = 'ko';
+                e.koTimer = 0.3;
+                e.hasToken = false;
+                this.stats.monstersDefeated += 1;
+                this.dropMonsterLoot(e);
+                this.hudDirty = true;
+              }
+            }
+          }
+        }
         this.hazards.splice(i, 1);
         continue;
       }
@@ -3616,6 +3838,33 @@ export class GameEngine {
         if (Math.hypot(dx, dy) < this.pRadius + pr.radius) {
           this.damagePlayer(pr.damage, pr.vx, pr.vy);
           this.spawnBurst(pr.x, pr.y, 8, pr.color, '#ffffff');
+          this.projectiles.splice(i, 1);
+        }
+      } else {
+        // Reflected projectiles damage monsters!
+        let hitEnemy = false;
+        for (const e of this.enemies) {
+          if (e.state === 'ko' || e.hp <= 0) continue;
+          if (Math.hypot(e.x - pr.x, e.y - pr.y) < e.radius + pr.radius) {
+            const dmg = applyEnemyDamageReduction(pr.damage, e.damageReduction ?? 0);
+            e.hp -= dmg;
+            e.hitFlashTimer = 0.08;
+            sound.playEnemyHit(e.hp <= 0);
+            this.spawnBurst(pr.x, pr.y, 10, pr.color, '#ffffff');
+            this.spawnFloatingText(e.x, e.y - 16, `Reflect ${dmg}`, '#c7d2fe');
+            if (e.hp <= 0) {
+              e.state = 'ko';
+              e.koTimer = 0.3;
+              e.hasToken = false;
+              this.stats.monstersDefeated += 1;
+              this.dropMonsterLoot(e);
+              this.hudDirty = true;
+            }
+            hitEnemy = true;
+            break;
+          }
+        }
+        if (hitEnemy) {
           this.projectiles.splice(i, 1);
         }
       }
@@ -4434,7 +4683,37 @@ export class GameEngine {
       const shakeX = ore.shakeTimer > 0 ? (Math.random() - 0.5) * 4 : 0;
       const ox = Math.round(ore.x - TILE_SIZE / 2 + shakeX);
       const oy = Math.round(ore.y - TILE_SIZE / 2);
+
+      if (ore.sparkling) {
+        // Luminous golden-cyan halo & glittering orbiting stars for Sparkling Ore!
+        const pulse = 1 + Math.sin(this.elapsed * 6.5 + ore.id) * 0.14;
+        const g = ctx.createRadialGradient(ore.x, ore.y, 3, ore.x, ore.y, 26 * pulse);
+        g.addColorStop(0, 'rgba(254, 240, 138, 0.58)');
+        g.addColorStop(0.55, 'rgba(56, 189, 248, 0.32)');
+        g.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(ore.x, ore.y, 26 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
       ctx.drawImage(getMysteryOreRockSprite(), ox, oy, TILE_SIZE, TILE_SIZE);
+
+      if (ore.sparkling) {
+        for (let s = 0; s < 3; s++) {
+          const sa = this.elapsed * 2.4 + s * ((Math.PI * 2) / 3) + ore.id;
+          const sx = Math.round(ore.x + Math.cos(sa) * 14);
+          const sy = Math.round(ore.y + Math.sin(sa * 1.3) * 11);
+          const twinkle = 0.5 + 0.5 * Math.sin(this.elapsed * 10 + s * 2.1);
+          ctx.fillStyle = s % 2 === 0 ? '#fef08a' : '#e0f2fe';
+          ctx.globalAlpha = 0.45 + twinkle * 0.55;
+          ctx.fillRect(sx - 1, sy - 4, 2, 8);
+          ctx.fillRect(sx - 4, sy - 1, 8, 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(sx - 1, sy - 1, 2, 2);
+        }
+        ctx.globalAlpha = 1;
+      }
 
       if (ore.hitFlashTimer > 0) {
         ctx.fillStyle = 'rgba(255,255,255,0.65)';
@@ -4446,7 +4725,7 @@ export class GameEngine {
         const ratio = Math.max(0, ore.hp / ore.maxHp);
         ctx.fillStyle = '#09090b';
         ctx.fillRect(ox + 4, oy - 4, 24, 4);
-        ctx.fillStyle = '#cbd5e1';
+        ctx.fillStyle = ore.sparkling ? '#fde047' : '#cbd5e1';
         ctx.fillRect(ox + 5, oy - 3, Math.round(22 * ratio), 2);
       }
     }
@@ -4675,6 +4954,36 @@ export class GameEngine {
         ctx.fillStyle = '#fef9c3';
         ctx.fillRect(hx - 3, cy - 2, 2, 3);
         ctx.fillRect(hx + 3, cy - 4, 2, 2);
+      } else if (h.kind === 'gravity_pulse') {
+        const progress = 1 - Math.max(0, h.life / h.maxLife);
+        const r = h.radius * (1 - progress * 0.72);
+        ctx.globalAlpha = 0.85 * (1 - progress * 0.75);
+        ctx.strokeStyle = '#818cf8';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(hx, hy, Math.max(6, r), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#e0e7ff';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(hx, hy, Math.max(4, r * 0.55), 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (h.kind === 'onyx_implosion') {
+        const progress = 1 - Math.max(0, h.life / h.maxLife);
+        const coreR = Math.max(4, 24 * (1 - progress * 0.78));
+        ctx.globalAlpha = 0.35 + progress * 0.45;
+        ctx.strokeStyle = '#e879f9';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(hx, hy, h.radius * (1 - progress * 0.35), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#1e1b4b';
+        ctx.beginPath();
+        ctx.arc(hx, hy, coreR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#f5d0fe';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
       }
       ctx.restore();
     }
@@ -4767,6 +5076,15 @@ export class GameEngine {
       ctx.beginPath();
       ctx.ellipse(0, 4, 17 * auraPulse, 9 * auraPulse, 0, 0, Math.PI * 2);
       ctx.stroke();
+    } else if (this.weapon.isMaster) {
+      const mPulse = 1 + Math.sin(this.elapsed * 5.2) * 0.09;
+      const mg = ctx.createRadialGradient(0, 0, 4, 0, 0, 22 * mPulse);
+      mg.addColorStop(0, 'rgba(250, 204, 21, 0.32)');
+      mg.addColorStop(1, 'rgba(250, 204, 21, 0)');
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.arc(0, 0, 22 * mPulse, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     // Shadow
@@ -5260,7 +5578,7 @@ export class GameEngine {
       rollCooldown: this.rollCooldown,
       rollMaxCooldown: ROLL_COOLDOWN,
       abilityCooldown: this.abilityCooldown,
-      abilityMaxCooldown: WEAPON_ABILITY_COOLDOWN,
+      abilityMaxCooldown: this.weapon.isMaster ? 0 : WEAPON_ABILITY_COOLDOWN,
       neighborModalOpen: this.neighborModalOpen,
       activeNeighbor: this.activeNeighbor ? { ...this.activeNeighbor } : null,
       saveSlots: this.getSaveSlotSummaries(),

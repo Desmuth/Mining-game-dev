@@ -20,7 +20,7 @@ export const LEVELS_PER_REGION = 5;
 
 export const MAX_GEM_LEVEL = 5;
 
-export const GEM_ORDER: GemType[] = ['ruby', 'sapphire', 'emerald', 'topaz'];
+export const GEM_ORDER: GemType[] = ['ruby', 'sapphire', 'emerald', 'topaz', 'onyx'];
 
 export const GEMS: Record<GemType, GemDef> = {
   ruby: {
@@ -74,6 +74,19 @@ export const GEMS: Record<GemType, GemDef> = {
     evolvedHighlight: '#ffffff',
     effectText: 'Chains lightning up to 4 enemies',
     evolvedEffectText: 'Chains up to 4 enemies & summons a striking thunder cloud',
+  },
+  onyx: {
+    id: 'onyx',
+    name: 'Onyx',
+    evolvedName: 'Zeta Onyx',
+    element: 'gravity',
+    elementLabel: 'Gravity',
+    color: '#6366f1',
+    highlight: '#c7d2fe',
+    evolvedColor: '#a855f7',
+    evolvedHighlight: '#f5d0fe',
+    effectText: 'Gravity pulse reflects shots & pulls foes into a cluster',
+    evolvedEffectText: 'Pulls foes into a tight cluster, then implodes them everywhere',
   },
 };
 

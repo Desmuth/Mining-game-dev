@@ -37,10 +37,15 @@ import {
   canSmeltAlloy,
   canUpgradeGem,
   canUpgradeWeaponInfusedGem,
+  ONYX_GRAVITY_LOCK_SECONDS,
+  SPARKLING_ORE_CHANCE,
+  SPARKLING_ORE_GEM_CHANCE,
   computeForgedItem,
+  computeGravityClusterPoint,
   computeMiningHit,
   computeSludgeSalvage,
   computeWeaponHit,
+  createMasterWeapon,
   consumeGearDurability,
   countLivingEnemies,
   deductCrucibleIngredients,
@@ -488,12 +493,14 @@ test('secret codes ALLMINE and SMACK apply expected rewards and auto God Hit', (
   assert.equal(forcedGod.points, 10);
 });
 
-test('4 elemental gems require 2 same-type same-level gems + Essences to merge up to Lv 5 and fuse onto weapons', () => {
-  assert.deepEqual(GEM_ORDER, ['ruby', 'sapphire', 'emerald', 'topaz']);
+test('5 elemental gems require 2 same-type same-level gems + Essences to merge up to Lv 5 and fuse onto weapons', () => {
+  assert.deepEqual(GEM_ORDER, ['ruby', 'sapphire', 'emerald', 'topaz', 'onyx']);
   assert.equal(GEMS.ruby.element, 'fire');
   assert.equal(GEMS.sapphire.element, 'ice');
   assert.equal(GEMS.emerald.element, 'poison');
   assert.equal(GEMS.topaz.element, 'lightning');
+  assert.equal(GEMS.onyx.element, 'gravity');
+  assert.equal(GEMS.onyx.evolvedName, 'Zeta Onyx');
   assert.equal(MAX_GEM_LEVEL, 5);
 
   // Only 1 Lv 1 Ruby -> cannot upgrade even with plenty of Essences
@@ -581,9 +588,9 @@ test('monsters drop Essences, cave ore nodes very rarely carry gems, and defeat 
   assert.ok(getMonsterEssenceDrop('slime', 1) >= 1);
   assert.ok(getMonsterEssenceDrop('obsidian_golem', 22) > getMonsterEssenceDrop('slime', 1));
 
-  // Gems in rocks are ultra-rare (0.2% shallow -> 1.2% deep) so bosses are the main gem source
-  assert.ok(getRockGemDropChance(1) <= 0.005);
-  assert.ok(getRockGemDropChance(30) <= 0.015);
+  // Normal rocks drop gems around ~5% (4.5% shallow -> 6.0% deep)
+  assert.ok(getRockGemDropChance(1) >= 0.04 && getRockGemDropChance(1) <= 0.055);
+  assert.ok(getRockGemDropChance(30) >= 0.05 && getRockGemDropChance(30) <= 0.07);
   let foundGems = 0;
   for (let d = 15; d <= 30; d++) {
     for (let s = 1; s <= 15; s++) {
@@ -945,11 +952,11 @@ test('remade 100-pt forging tiers, pickaxe ore drop bonus, rare deep high-tier o
   const mythicShare = mythicOresD30 / Math.max(1, totalOresD30);
   assert.ok(mythicShare > 0 && mythicShare < 0.06, `mythic share on D30 was ${mythicShare}`);
 
-  // 4. Gem drops from rocks are significantly rarer, scaled up slightly by depth
+  // 4. Gem drops from normal rocks are around ~5%, scaled up slightly by depth
   const gemD1 = getRockGemDropChance(1);
   const gemD15 = getRockGemDropChance(15);
   const gemD30 = getRockGemDropChance(30);
-  assert.ok(gemD1 <= 0.025);
+  assert.ok(gemD1 >= 0.04 && gemD1 <= 0.06);
   assert.ok(gemD15 > gemD1 && gemD30 > gemD15);
   assert.ok(gemD30 <= 0.1);
 
@@ -1469,6 +1476,85 @@ test('fast slash animation vs hidden between-slash cooldown, 5% sequential orbit
   const reqAxe = { kind: 'weapon_type' as const, label: 'Any Great Axe', weaponType: 'greataxe' as const };
   assert.equal(doesItemMatchNeighborRequest(itemB, reqAxe), true);
   assert.equal(doesItemMatchNeighborRequest(itemA, reqAxe), false);
+});
+
+test('sparkling ores (~3%, extra loot, 70% gems), Master weapon codes (zero ability CD), and Onyx / Zeta Onyx gravity cluster', () => {
+  // 1. Sparkling ore rates & richer drops
+  assert.equal(SPARKLING_ORE_CHANCE, 0.03);
+  assert.equal(SPARKLING_ORE_GEM_CHANCE, 0.7);
+  let totalRocks = 0;
+  let sparklingRocks = 0;
+  let sparklingOreSum = 0;
+  let normalOreSum = 0;
+  let normalCount = 0;
+  let sparklingGems = 0;
+  for (let s = 1; s <= 120; s++) {
+    const cave = generateCaveFloor(25, 4200 + s * 17);
+    for (const ore of cave.ores) {
+      totalRocks += 1;
+      const nonCoal = ore.drops.filter((d) => d.oreId !== 'coal').reduce((a, d) => a + d.amount, 0);
+      if (ore.sparkling) {
+        sparklingRocks += 1;
+        sparklingOreSum += nonCoal;
+        if (ore.gemDrop) sparklingGems += 1;
+      } else {
+        normalCount += 1;
+        normalOreSum += nonCoal;
+      }
+    }
+  }
+  const sparkleShare = sparklingRocks / Math.max(1, totalRocks);
+  assert.ok(sparklingRocks > 0 && sparkleShare > 0.01 && sparkleShare < 0.08, `sparkleShare=${sparkleShare}`);
+  assert.ok(
+    sparklingOreSum / sparklingRocks > (normalOreSum / Math.max(1, normalCount)) * 1.8,
+    'sparkling ores should drop significantly more loot than normal ores',
+  );
+  assert.ok(sparklingGems / sparklingRocks > 0.35, 'sparkling ores should drop gems at ~70% rate');
+
+  // 2. Master weapon codes copy best weapon of that type with isMaster = true
+  const baseStash = EMPTY_INVENTORY();
+  const baseSettings = { screenShake: true, soundEnabled: true, autoGodHit: false };
+  const weakSword = computeForgedItem('weapon', ['copper'], 10, [], 'sword');
+  const strongSword = computeForgedItem('weapon', ['adamantite'], 90, [], 'sword');
+  const strongAxe = computeForgedItem('weapon', ['mythril'], 80, [], 'greataxe');
+
+  const ms = redeemSecretCode('MASTERS', baseStash, baseSettings, {
+    weapon: weakSword,
+    backpackGear: [strongSword, strongAxe],
+  });
+  assert.equal(ms.ok, true);
+  assert.equal(ms.isMasterGrant, true);
+  assert.equal(ms.nextWeapon?.isMaster, true);
+  assert.equal(ms.nextWeapon?.weaponType, 'sword');
+  assert.equal(ms.nextWeapon?.damage, strongSword.damage);
+
+  const mg = redeemSecretCode('MASTERG', baseStash, baseSettings, {
+    weapon: weakSword,
+    backpackGear: [strongSword, strongAxe],
+  });
+  assert.equal(mg.nextWeapon?.isMaster, true);
+  assert.equal(mg.nextWeapon?.weaponType, 'greataxe');
+  assert.equal(mg.nextWeapon?.damage, strongAxe.damage);
+
+  const mk = createMasterWeapon('katana', strongSword, [strongAxe]);
+  assert.equal(mk.isMaster, true);
+  assert.equal(mk.weaponType, 'katana');
+
+  const md = redeemSecretCode('MASTERD', baseStash, baseSettings, {
+    weapon: strongSword,
+    backpackGear: [],
+  });
+  assert.equal(md.nextWeapon?.isMaster, true);
+  assert.equal(md.nextWeapon?.weaponType, 'dagger');
+
+  // Normal forging never creates Master tier
+  assert.ok(!strongSword.isMaster);
+
+  // 3. Onyx / Zeta Onyx gravity cluster stays in front of weapon, away from player hitbox
+  assert.ok(ONYX_GRAVITY_LOCK_SECONDS >= 0.45 && ONYX_GRAVITY_LOCK_SECONDS <= 0.7);
+  const cluster = computeGravityClusterPoint(100, 100, 0, 56);
+  assert.ok(cluster.x >= 146, 'gravity cluster must pull enemies in front of the weapon');
+  assert.equal(Math.round(cluster.y), 100);
 });
 
 
