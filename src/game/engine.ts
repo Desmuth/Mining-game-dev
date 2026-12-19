@@ -1,13 +1,14 @@
 import {
+  CAVE_GEM_ORDER,
   EMPTY_INVENTORY,
   ENEMY_CONFIGS,
   GEMS,
-  GEM_ORDER,
   LEVELS_PER_REGION,
   MAX_CAVE_DEPTH,
   MAX_GEM_LEVEL,
   ORES,
   ORE_ORDER,
+  SPACE_EXCLUSIVE_ORES,
   STARTER_ARMOR,
   STARTER_PICKAXE,
   STARTER_WEAPON,
@@ -17,6 +18,30 @@ import {
   getBiomeForDepth,
   getLevelInRegion,
 } from './data';
+import {
+  AMETHYST_RING_RADIUS,
+  CHIMNEY_PORTAL_RADIUS,
+  CHIMNEY_WORLD_POS,
+  SPACESHIP_ROOM_COLS,
+  SPACESHIP_ROOM_ROWS,
+  SPACESHIP_TOTAL_WAVES,
+  SPACE_CHUNK_SIZE,
+  SPACE_ENEMY_POOL,
+  addAmethystOrbs,
+  generateSpaceChunk,
+  getAmethystOrbWorldPos,
+  getSpaceChunkKey,
+  hasAnyCosmicGearEquipped,
+  hitAmethystOrb,
+  isCosmicOrCelestial,
+  makeCelestialGear,
+  rollSpaceGemLevel,
+  rollSpaceGemType,
+  stepOxygenDrain,
+  type AmethystOrb,
+  type AmethystShrapnel,
+  type SpaceShipSpec,
+} from './spaceLogic';
 import {
   DEFAULT_FORGE_UPGRADES,
   FURNACE_UNLOCK_DEPTH,
@@ -83,6 +108,7 @@ import {
   type RedeemCodeResult,
   type StoredSaveSlot,
 } from './logic';
+import { GAMEPLAY_CHEAT_CODES } from './pvpLogic';
 import { sound } from './audio';
 import {
   getAnvilSprite,
@@ -175,6 +201,8 @@ export interface SaveData {
   upgrades?: ForgeUpgrades;
   defeatedBossDepths?: number[];
   activeNeighbor?: NeighborRequest | null;
+  cheatCodesUsed?: string[];
+  spaceUnlocked?: boolean;
   weapon: ForgedGearItem;
   pickaxe: ForgedGearItem;
   armor: ForgedGearItem;
@@ -229,7 +257,33 @@ export class GameEngine {
   private neighborModalOpen = false;
   private activeNeighbor: NeighborRequest | null = null;
   private neighborSpawnTimer = 22;
+  private cheatCodesUsed: string[] = [];
   private settingsOpen = false;
+
+  // Space dimension, Oxygen, Alien Spaceship dungeon & Amethyst orbiting ring
+  private spaceUnlocked = false;
+  private lastDeathWasSpace = false;
+  private oxygen = 0;
+  private maxOxygen = 0;
+  private spaceChunkIds = new Set<string>();
+  private spaceMinedAsteroidIds = new Set<string>();
+  private spaceKilledEnemyIds = new Set<string>();
+  private spaceClearedShipKeys = new Set<string>();
+  private spaceCollectedRelicKeys = new Set<string>();
+  private spaceShips: SpaceShipSpec[] = [];
+  private spaceRelics: Array<{ key: string; x: number; y: number; item: ForgedGearItem }> = [];
+  private spaceReturnPos = { x: 0, y: 0 };
+  private activeShipKey: string | null = null;
+  private spaceshipWave = 0;
+  private spaceshipCleared = false;
+  private spaceStarSeeds: Array<{ x: number; y: number; s: number; c: string; p: number }> = [];
+  private amethystOrbs: AmethystOrb[] = [];
+  private amethystShrapnels: AmethystShrapnel[] = [];
+  private spaceAsteroidMeta = new Map<
+    number,
+    { seed: number; radius: number; oreId: OreId; variant: boolean; exclusive: boolean; spaceId: string }
+  >();
+  private spaceEnemyIdMap = new Map<number, string>();
   private settings: GameSettings = {
     screenShake: true,
     soundEnabled: true,
@@ -755,8 +809,10 @@ export class GameEngine {
       this.interact();
     } else if (code === 'KeyQ') {
       e.preventDefault();
-      if (this.zone === 'cave') {
+      if (this.zone === 'cave' || this.zone === 'space') {
         this.returnHomeSafely();
+      } else if (this.zone === 'spaceship') {
+        this.exitSpaceship();
       }
     } else if (code === 'KeyM') {
       this.toggleMute();
@@ -1261,6 +1317,10 @@ export class GameEngine {
         this.maxHp = this.armor.maxHp || 100;
         this.hp = this.maxHp;
       }
+      if (GAMEPLAY_CHEAT_CODES.has(res.code) && !this.cheatCodesUsed.includes(res.code)) {
+        this.cheatCodesUsed = [...this.cheatCodesUsed, res.code];
+        this.saveToStorage();
+      }
       sound.muted = !this.settings.soundEnabled;
 
       if (res.code === 'ALLMINE') {
@@ -1330,8 +1390,10 @@ export class GameEngine {
   }
 
   public triggerRopeHome(): void {
-    if (this.phase === 'playing' && this.zone === 'cave') {
+    if (this.phase === 'playing' && (this.zone === 'cave' || this.zone === 'space')) {
       this.returnHomeSafely();
+    } else if (this.phase === 'playing' && this.zone === 'spaceship') {
+      this.exitSpaceship();
     }
   }
 
@@ -1744,6 +1806,22 @@ export class GameEngine {
     this.neighborSpawnTimer = 18;
     this.upgrades = DEFAULT_FORGE_UPGRADES();
     this.defeatedBossDepths = [];
+    this.cheatCodesUsed = [];
+    this.spaceUnlocked = false;
+    this.lastDeathWasSpace = false;
+    this.oxygen = 0;
+    this.maxOxygen = 0;
+    this.spaceChunkIds.clear();
+    this.spaceMinedAsteroidIds.clear();
+    this.spaceKilledEnemyIds.clear();
+    this.spaceClearedShipKeys.clear();
+    this.spaceCollectedRelicKeys.clear();
+    this.spaceShips = [];
+    this.spaceRelics = [];
+    this.amethystOrbs = [];
+    this.amethystShrapnels = [];
+    this.spaceAsteroidMeta.clear();
+    this.spaceEnemyIdMap.clear();
     this.weapon = { ...STARTER_WEAPON };
     this.pickaxe = { ...STARTER_PICKAXE };
     this.armor = { ...STARTER_ARMOR };
@@ -1778,6 +1856,15 @@ export class GameEngine {
     this.discoveredSparkleOreIds.clear();
     this.boomerangDaggers = [];
     this.blinkSlashFx = [];
+    this.amethystOrbs = [];
+    this.amethystShrapnels = [];
+    this.spaceAsteroidMeta.clear();
+    this.spaceEnemyIdMap.clear();
+    this.spaceShips = [];
+    this.spaceRelics = [];
+    this.activeShipKey = null;
+    this.spaceshipWave = 0;
+    this.spaceshipCleared = false;
     this.rollTimer = 0;
     this.dashTimer = 0;
     this.spinTimer = 0;
@@ -1786,6 +1873,8 @@ export class GameEngine {
     this.pvx = 0;
     this.pvy = 0;
     this.maxHp = this.armor.maxHp || 85;
+    this.maxOxygen = this.armor.isSpaceArmor ? (this.armor.maxOxygen ?? 0) : 0;
+    this.oxygen = this.maxOxygen;
     if (healFull) {
       this.hp = this.maxHp;
     }
@@ -1793,6 +1882,343 @@ export class GameEngine {
     this.camY = this.py;
     this.clampCameraToWorld();
     this.hudDirty = true;
+  }
+
+  private isCombatZone(): boolean {
+    return this.zone === 'cave' || this.zone === 'space' || this.zone === 'spaceship';
+  }
+
+  private initSpaceStars(): void {
+    if (this.spaceStarSeeds.length > 0) return;
+    const cols = ['#ffffff', '#e0f2fe', '#c084fc', '#fde68a', '#7dd3fc'];
+    for (let i = 0; i < 160; i++) {
+      this.spaceStarSeeds.push({
+        x: Math.random(),
+        y: Math.random(),
+        s: i % 9 === 0 ? 3 : i % 3 === 0 ? 2 : 1,
+        c: cols[i % cols.length],
+        p: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+
+  private enterSpace(spawnAt?: { x: number; y: number }): void {
+    this.initSpaceStars();
+    this.zone = 'space';
+    this.caveGrid = null;
+    this.ores = [];
+    this.enemies = [];
+    this.pickups = [];
+    this.projectiles = [];
+    this.lightningArcs = [];
+    this.hazards = [];
+    this.discoveredSparkleOreIds.clear();
+    this.boomerangDaggers = [];
+    this.blinkSlashFx = [];
+    this.amethystShrapnels = [];
+    this.spaceChunkIds.clear();
+    this.spaceShips = [];
+    this.spaceRelics = [];
+    this.spaceAsteroidMeta.clear();
+    this.spaceEnemyIdMap.clear();
+    this.activeShipKey = null;
+    this.spaceshipWave = 0;
+    this.spaceshipCleared = false;
+    this.rollTimer = 0;
+    this.dashTimer = 0;
+    this.spinTimer = 0;
+
+    this.px = spawnAt ? spawnAt.x : 0;
+    this.py = spawnAt ? spawnAt.y : 0;
+    this.pvx = 0;
+    this.pvy = 0;
+    this.camX = this.px;
+    this.camY = this.py;
+
+    this.maxHp = this.armor.maxHp || 85;
+    this.hp = Math.max(this.hp, Math.round(this.maxHp * 0.5));
+    if (!spawnAt) {
+      this.maxOxygen = this.armor.isSpaceArmor ? (this.armor.maxOxygen ?? 0) : 0;
+      this.oxygen = this.maxOxygen;
+      this.hp = this.maxHp;
+    }
+
+    this.syncSpaceChunks(true);
+    sound.playCosmicChime();
+    if (this.maxOxygen <= 0) {
+      this.showToast('NO SPACE ARMOR! Vacuum suffocation in 3 seconds...');
+    } else {
+      this.showToast(`Entered Deep Space · O₂ ${Math.round(this.oxygen)}s`);
+    }
+    this.hudDirty = true;
+    this.pushHud(true);
+  }
+
+  private syncSpaceChunks(force = false): void {
+    if (this.zone !== 'space') return;
+    const centerCx = Math.floor(this.px / SPACE_CHUNK_SIZE);
+    const centerCy = Math.floor(this.py / SPACE_CHUNK_SIZE);
+    const activeKeys = new Set<string>();
+
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const cx = centerCx + dx;
+        const cy = centerCy + dy;
+        const key = getSpaceChunkKey(cx, cy);
+        activeKeys.add(key);
+        if (!force && this.spaceChunkIds.has(key)) continue;
+        if (this.spaceChunkIds.has(key)) continue;
+        this.spaceChunkIds.add(key);
+
+        const bp = generateSpaceChunk(cx, cy);
+
+        // Asteroids
+        for (const ast of bp.asteroids) {
+          if (this.spaceMinedAsteroidIds.has(ast.id)) continue;
+          const id = this.nextEntityId++;
+          const gemDrop = Math.random() < ast.gemChance ? rollSpaceGemType(Math.random) : null;
+          this.ores.push({
+            id,
+            tx: Math.floor(ast.x / TILE_SIZE),
+            ty: Math.floor(ast.y / TILE_SIZE),
+            x: ast.x,
+            y: ast.y,
+            hp: ast.maxHp,
+            maxHp: ast.maxHp,
+            tierRequired: 1,
+            drops: [{ oreId: ast.oreId, amount: ast.exclusive ? 1 : 1 + (Math.random() < 0.4 ? 1 : 0) }],
+            gemDrop,
+            gemDropLevel: gemDrop ? rollSpaceGemLevel(Math.random) : undefined,
+            isAsteroid: true,
+            isSpaceVariant: ast.variant || ast.exclusive,
+            sparkling: ast.exclusive,
+            hitFlashTimer: 0,
+            shakeTimer: 0,
+          });
+          this.spaceAsteroidMeta.set(id, {
+            seed: ast.seed,
+            radius: ast.radius,
+            oreId: ast.oreId,
+            variant: ast.variant,
+            exclusive: ast.exclusive,
+            spaceId: ast.id,
+          });
+        }
+
+        // Aliens & occasional Space Boss
+        for (const sp of bp.enemies) {
+          if (this.spaceKilledEnemyIds.has(sp.id)) continue;
+          const cfg = ENEMY_CONFIGS[sp.kind];
+          const eid = this.nextEntityId++;
+          const distScale = 1 + Math.min(2.2, Math.hypot(cx, cy) * 0.14);
+          const hp = Math.round(cfg.maxHp * distScale * (sp.isBoss ? 1.15 : 1));
+          this.enemies.push({
+            id: eid,
+            kind: sp.kind,
+            policy: cfg.policy,
+            name: cfg.name,
+            isBoss: sp.isBoss,
+            bossTitle: sp.isBoss ? 'Cosmic Sovereign' : undefined,
+            damageReduction: sp.isBoss ? 0.28 : 0.08,
+            x: sp.x,
+            y: sp.y,
+            vx: 0,
+            vy: 0,
+            radius: sp.isBoss ? 24 : 13,
+            hp,
+            maxHp: hp,
+            damage: Math.round(cfg.damage * (1 + Math.min(0.8, Math.hypot(cx, cy) * 0.08))),
+            speed: cfg.speed,
+            state: 'move',
+            stateTimer: 0.4 + Math.random() * 0.8,
+            hasToken: false,
+            hitFlashTimer: 0,
+            koTimer: 0,
+            dirX: 0,
+            dirY: 1,
+            orbitAngle: Math.random() * Math.PI * 2,
+            facing: 1,
+          });
+          this.spaceEnemyIdMap.set(eid, sp.id);
+        }
+
+        // Alien Spaceship mini-dungeon dock
+        if (bp.spaceship && !this.spaceShips.some((s) => s.key === bp.spaceship!.key)) {
+          this.spaceShips.push(bp.spaceship);
+        }
+
+        // Tiny chance to spot thrown-out gear (orbitGear) shimmering as Celestial!
+        if (
+          bp.hasCelestialRelicSlot &&
+          bp.relicPos &&
+          this.orbitGear.length > 0 &&
+          !this.spaceCollectedRelicKeys.has(bp.key) &&
+          !this.spaceRelics.some((r) => r.key === bp.key)
+        ) {
+          const picked = this.orbitGear[Math.floor(Math.random() * this.orbitGear.length)];
+          this.spaceRelics.push({
+            key: bp.key,
+            x: bp.relicPos.x,
+            y: bp.relicPos.y,
+            item: makeCelestialGear(picked),
+          });
+        }
+      }
+    }
+
+    // Despawn entities far outside 3x3 neighborhood so infinite exploration stays fast
+    const maxDist = SPACE_CHUNK_SIZE * 2.35;
+    this.ores = this.ores.filter((o) => {
+      if (Math.hypot(o.x - this.px, o.y - this.py) <= maxDist) return true;
+      this.spaceAsteroidMeta.delete(o.id);
+      return false;
+    });
+    this.enemies = this.enemies.filter((e) => {
+      if (Math.hypot(e.x - this.px, e.y - this.py) <= maxDist) return true;
+      this.spaceEnemyIdMap.delete(e.id);
+      return false;
+    });
+    this.spaceShips = this.spaceShips.filter(
+      (s) => Math.hypot(s.x - this.px, s.y - this.py) <= maxDist * 1.15,
+    );
+    this.spaceRelics = this.spaceRelics.filter(
+      (r) => Math.hypot(r.x - this.px, r.y - this.py) <= maxDist * 1.15,
+    );
+    for (const k of Array.from(this.spaceChunkIds)) {
+      if (!activeKeys.has(k)) this.spaceChunkIds.delete(k);
+    }
+  }
+
+  private enterSpaceship(ship: SpaceShipSpec): void {
+    this.spaceReturnPos = { x: ship.x, y: ship.y + ship.height * 0.65 };
+    this.activeShipKey = ship.key;
+    this.spaceshipCleared = this.spaceClearedShipKeys.has(ship.key);
+    this.spaceshipWave = this.spaceshipCleared ? SPACESHIP_TOTAL_WAVES : 1;
+
+    this.zone = 'spaceship';
+    this.ores = [];
+    this.enemies = [];
+    this.pickups = [];
+    this.projectiles = [];
+    this.lightningArcs = [];
+    this.hazards = [];
+    this.amethystShrapnels = [];
+    this.spaceAsteroidMeta.clear();
+    this.spaceEnemyIdMap.clear();
+    this.rollTimer = 0;
+    this.dashTimer = 0;
+    this.spinTimer = 0;
+
+    // Sci-fi room tile grid (solid outer rim)
+    const w = SPACESHIP_ROOM_COLS;
+    const h = SPACESHIP_ROOM_ROWS;
+    const tiles = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        tiles[y * w + x] = x === 0 || y === 0 || x === w - 1 || y === h - 1 ? 1 : 0;
+      }
+    }
+    this.caveGrid = {
+      depth: 1,
+      width: w,
+      height: h,
+      tiles,
+      spawnX: Math.floor(w / 2),
+      spawnY: h - 3,
+      ladderDownX: Math.floor(w / 2),
+      ladderDownY: 2,
+    };
+
+    this.px = (w / 2) * TILE_SIZE;
+    this.py = (h - 3) * TILE_SIZE;
+    this.pvx = 0;
+    this.pvy = 0;
+    this.camX = this.px;
+    this.camY = this.py;
+
+    if (!this.spaceshipCleared) {
+      this.spawnSpaceshipWave(1);
+      this.showToast('Boarded Alien Spaceship! Wave 1/3');
+    } else {
+      this.showToast('Cleared Alien Spaceship');
+    }
+    sound.playCosmicChime();
+    this.hudDirty = true;
+    this.pushHud(true);
+  }
+
+  private spawnSpaceshipWave(wave: number): void {
+    const w = SPACESHIP_ROOM_COLS * TILE_SIZE;
+    const h = SPACESHIP_ROOM_ROWS * TILE_SIZE;
+    const count = wave === SPACESHIP_TOTAL_WAVES ? 4 : 4 + wave;
+    for (let i = 0; i < count; i++) {
+      const kind =
+        wave === SPACESHIP_TOTAL_WAVES && i === 0
+          ? 'nebula_warden'
+          : SPACE_ENEMY_POOL[(i + wave) % SPACE_ENEMY_POOL.length];
+      const isBoss = kind === 'nebula_warden';
+      const cfg = ENEMY_CONFIGS[kind];
+      const ex = TILE_SIZE * 3 + ((i + 0.5) / count) * (w - TILE_SIZE * 6);
+      const ey = TILE_SIZE * (3 + (i % 2) * 2.2);
+      const hp = Math.round(cfg.maxHp * (isBoss ? 1.05 : 1 + wave * 0.16));
+      this.enemies.push({
+        id: this.nextEntityId++,
+        kind,
+        policy: cfg.policy,
+        name: cfg.name,
+        isBoss,
+        bossTitle: isBoss ? 'Ship Commander' : undefined,
+        damageReduction: isBoss ? 0.28 : 0.1,
+        x: Math.min(w - TILE_SIZE * 3, Math.max(TILE_SIZE * 3, ex)),
+        y: Math.min(h - TILE_SIZE * 5, Math.max(TILE_SIZE * 3, ey)),
+        vx: 0,
+        vy: 0,
+        radius: isBoss ? 24 : 13,
+        hp,
+        maxHp: hp,
+        damage: Math.round(cfg.damage * (1 + wave * 0.08)),
+        speed: cfg.speed,
+        state: 'move',
+        stateTimer: 0.4,
+        hasToken: false,
+        hitFlashTimer: 0,
+        koTimer: 0,
+        dirX: 0,
+        dirY: 1,
+        orbitAngle: Math.random() * Math.PI * 2,
+        facing: 1,
+      });
+    }
+  }
+
+  private exitSpaceship(): void {
+    const ret = this.spaceReturnPos;
+    this.enterSpace(ret);
+    this.showToast('Exited back to Deep Space');
+  }
+
+  private triggerSpaceDeath(): void {
+    this.spaceUnlocked = true;
+    this.lastDeathWasSpace = true;
+    const { keptSatchel, lostCount } = applyCaveDefeat(this.satchel);
+    const { nextStash } = bankSatchelToStash(this.stash, keptSatchel);
+    const treasure = applyCaveTreasureDefeat(this.satchelEssences, this.satchelGems);
+    this.stash = nextStash;
+    this.satchel = EMPTY_INVENTORY();
+    this.essences += treasure.keptEssences;
+    this.gems = [...this.gems, ...treasure.keptGems];
+    this.satchelEssences = 0;
+    this.satchelGems = [];
+    this.lastDeathLostOres = lostCount;
+    this.hp = 0;
+    this.oxygen = 0;
+    this.phase = 'gameover';
+    this.keysHeld.clear();
+    this.mouseDown = false;
+    sound.playPlayerHurt();
+    this.saveToStorage();
+    this.syncBodyState();
+    this.pushHud(true);
   }
 
   private enterCave(targetDepth: number): void {
@@ -2024,6 +2450,65 @@ export class GameEngine {
           keyHint: 'E',
         };
       }
+
+      if (hasAnyCosmicGearEquipped(this.weapon, this.pickaxe, this.armor)) {
+        const distPortal = Math.hypot(
+          this.px - CHIMNEY_WORLD_POS.x,
+          this.py - CHIMNEY_WORLD_POS.y,
+        );
+        if (distPortal < CHIMNEY_PORTAL_RADIUS + 18) {
+          return {
+            id: 'space_portal',
+            label: 'Enter Space Portal (Chimney)',
+            keyHint: 'E',
+          };
+        }
+      }
+      return null;
+    }
+
+    if (this.zone === 'space') {
+      const nearRelic = this.spaceRelics.find(
+        (r) => Math.hypot(this.px - r.x, this.py - r.y) < 48,
+      );
+      if (nearRelic) {
+        return {
+          id: 'cosmic_drop',
+          label: `Claim ${nearRelic.item.name} (+50%)`,
+          keyHint: 'E',
+        };
+      }
+      const nearShip = this.spaceShips.find(
+        (s) => Math.hypot(this.px - s.x, this.py - s.y) < 68,
+      );
+      if (nearShip) {
+        const done = this.spaceClearedShipKeys.has(nearShip.key);
+        return {
+          id: 'enter_spaceship',
+          label: done ? 'Alien Spaceship (Cleared)' : 'Enter Alien Spaceship',
+          keyHint: 'E',
+        };
+      }
+      if (Math.hypot(this.px, this.py) < 64) {
+        return {
+          id: 'return_earth',
+          label: 'Return Home (Bank Space Loot)',
+          keyHint: 'E',
+        };
+      }
+      return null;
+    }
+
+    if (this.zone === 'spaceship' && this.caveGrid) {
+      const exitX = (SPACESHIP_ROOM_COLS / 2) * TILE_SIZE;
+      const exitY = (SPACESHIP_ROOM_ROWS - 2.2) * TILE_SIZE;
+      if (Math.hypot(this.px - exitX, this.py - exitY) < 58) {
+        return {
+          id: 'exit_spaceship',
+          label: 'Airlock Back to Space',
+          keyHint: 'E',
+        };
+      }
       return null;
     }
 
@@ -2141,6 +2626,55 @@ export class GameEngine {
       );
       if (distCave < 60) {
         this.enterCave(this.entryDepth);
+        return;
+      }
+
+      if (hasAnyCosmicGearEquipped(this.weapon, this.pickaxe, this.armor)) {
+        const distPortal = Math.hypot(
+          this.px - CHIMNEY_WORLD_POS.x,
+          this.py - CHIMNEY_WORLD_POS.y,
+        );
+        if (distPortal < CHIMNEY_PORTAL_RADIUS + 18) {
+          this.enterSpace();
+          return;
+        }
+      }
+    } else if (this.zone === 'space') {
+      const nearRelic = this.spaceRelics.find(
+        (r) => Math.hypot(this.px - r.x, this.py - r.y) < 48,
+      );
+      if (nearRelic) {
+        const celestial = makeCelestialGear(nearRelic.item);
+        this.spaceCollectedRelicKeys.add(nearRelic.key);
+        this.spaceRelics = this.spaceRelics.filter((r) => r.key !== nearRelic.key);
+        // Remove matching thrown-out gear from orbit if present
+        const oi = this.orbitGear.findIndex((g) => g.id && g.id === nearRelic.item.id);
+        if (oi >= 0) this.orbitGear = this.orbitGear.filter((_, idx) => idx !== oi);
+        this.backpackGear = [...this.backpackGear, this.normalizeGearItem(celestial)];
+        sound.playCosmicChime();
+        this.spawnBurst(nearRelic.x, nearRelic.y, 30, '#67e8f9', '#fef08a');
+        this.showToast(`Claimed ${celestial.name} (Celestial · +50%) -> Backpack [B]!`);
+        this.saveToStorage();
+        this.hudDirty = true;
+        this.pushHud(true);
+        return;
+      }
+      const nearShip = this.spaceShips.find(
+        (s) => Math.hypot(this.px - s.x, this.py - s.y) < 68,
+      );
+      if (nearShip) {
+        this.enterSpaceship(nearShip);
+        return;
+      }
+      if (Math.hypot(this.px, this.py) < 64) {
+        this.returnHomeSafely();
+        return;
+      }
+    } else if (this.zone === 'spaceship') {
+      const exitX = (SPACESHIP_ROOM_COLS / 2) * TILE_SIZE;
+      const exitY = (SPACESHIP_ROOM_ROWS - 2.2) * TILE_SIZE;
+      if (Math.hypot(this.px - exitX, this.py - exitY) < 58) {
+        this.exitSpaceship();
         return;
       }
     } else if (this.zone === 'cave' && this.caveGrid) {
@@ -2293,7 +2827,7 @@ export class GameEngine {
       if (Math.random() < dt * 42) {
         this.spawnBurst(this.px, this.py, 1, this.weapon.isCosmic ? '#e879f9' : '#38bdf8', '#ffffff');
       }
-      if (this.zone === 'cave') {
+      if (this.isCombatZone()) {
         for (const enemy of this.enemies) {
           if (enemy.state === 'ko' || enemy.hp <= 0 || this.dashHitIds.has(enemy.id)) continue;
           if (Math.hypot(enemy.x - this.px, enemy.y - this.py) <= enemy.radius + this.pRadius + 14) {
@@ -2320,7 +2854,7 @@ export class GameEngine {
     this.walkDist += Math.hypot(this.px - prevX, this.py - prevY);
 
     // Great Axe Whirlwind spinning AoE hits while moving freely
-    if (this.spinTimer > 0 && this.zone === 'cave') {
+    if (this.spinTimer > 0 && this.isCombatZone()) {
       this.spinTickAccum += dt;
       if (this.spinTickAccum >= 0.34) {
         this.spinTickAccum -= 0.34;
@@ -2376,17 +2910,93 @@ export class GameEngine {
       }
     }
 
-    if (this.zone === 'cave') {
+    if (this.isCombatZone()) {
       this.updateOres(dt);
       this.updatePickups(dt);
       this.updateEnemies(dt);
       this.updateHazards(dt);
       this.updateProjectiles(dt);
+      this.updateAmethystRing(dt);
       for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
         this.lightningArcs[i].life -= dt;
         if (this.lightningArcs[i].life <= 0) {
           this.lightningArcs.splice(i, 1);
         }
+      }
+    }
+
+    if (this.zone === 'space') {
+      this.syncSpaceChunks(false);
+    }
+
+    // Oxygen drain & 3-second first-visit Space death
+    if (this.zone === 'space' || this.zone === 'spaceship') {
+      const oxRes = stepOxygenDrain(this.oxygen, this.maxOxygen, this.hp, this.maxHp, dt, 1.0);
+      this.oxygen = oxRes.oxygen;
+      this.hp = oxRes.hp;
+      if (oxRes.suffocating && Math.random() < dt * 8) {
+        this.addTrauma(0.18);
+        this.spawnBurst(this.px, this.py, 2, '#38bdf8', '#f87171');
+      }
+      if (oxRes.died) {
+        this.triggerSpaceDeath();
+        return;
+      }
+      this.hudDirty = true;
+    }
+
+    // Alien Spaceship mini-dungeon wave progression
+    if (this.zone === 'spaceship' && !this.spaceshipCleared && countLivingEnemies(this.enemies) === 0) {
+      if (this.spaceshipWave < SPACESHIP_TOTAL_WAVES) {
+        this.spaceshipWave += 1;
+        this.spawnSpaceshipWave(this.spaceshipWave);
+        sound.playCosmicChime();
+        this.showToast(`Alien Spaceship Wave ${this.spaceshipWave}/${SPACESHIP_TOTAL_WAVES}!`);
+        this.hudDirty = true;
+      } else {
+        this.spaceshipCleared = true;
+        if (this.activeShipKey) this.spaceClearedShipKeys.add(this.activeShipKey);
+        sound.playCosmicChime();
+        this.spawnBurst(this.px, this.py - 20, 32, '#67e8f9', '#fde047');
+        // Spawn juicy clear chest loot burst!
+        for (let i = 0; i < 4; i++) {
+          const oreId = SPACE_EXCLUSIVE_ORES[i % SPACE_EXCLUSIVE_ORES.length];
+          const ang = (i / 4) * Math.PI * 2;
+          this.pickups.push({
+            id: this.nextEntityId++,
+            kind: 'ore',
+            oreId,
+            x: (SPACESHIP_ROOM_COLS / 2) * TILE_SIZE,
+            y: (SPACESHIP_ROOM_ROWS / 2) * TILE_SIZE,
+            vx: Math.cos(ang) * 70,
+            vy: Math.sin(ang) * 70,
+            z: 10,
+            vz: 115,
+            amount: 1,
+            age: 0,
+          });
+        }
+        for (let g = 0; g < 2; g++) {
+          const gt = g === 0 ? 'amethyst' : 'onyx';
+          const ang = g * Math.PI + 0.7;
+          this.pickups.push({
+            id: this.nextEntityId++,
+            kind: 'gem',
+            oreId: 'coal',
+            gemType: gt,
+            gemLevel: rollSpaceGemLevel(Math.random),
+            x: (SPACESHIP_ROOM_COLS / 2) * TILE_SIZE,
+            y: (SPACESHIP_ROOM_ROWS / 2) * TILE_SIZE,
+            vx: Math.cos(ang) * 65,
+            vy: Math.sin(ang) * 65,
+            z: 12,
+            vz: 130,
+            amount: 1,
+            age: 0,
+          });
+        }
+        this.showToast('Spaceship Cleared! Space-Exclusive Ores & Gems Dropped!');
+        this.hudDirty = true;
       }
     }
 
@@ -2403,6 +3013,9 @@ export class GameEngine {
   }
 
   private clampCameraToWorld(): void {
+    if (this.zone === 'space') {
+      return; // Infinite space — no world clamp!
+    }
     const worldW =
       this.zone === 'surface'
         ? SURFACE_WIDTH * TILE_SIZE
@@ -2523,7 +3136,7 @@ export class GameEngine {
       const startY = this.py;
       let nearest: Enemy | null = null;
       let nearestDist = 290;
-      if (this.zone === 'cave') {
+      if (this.isCombatZone()) {
         for (const e of this.enemies) {
           if (e.state === 'ko' || e.hp <= 0) continue;
           const d = Math.hypot(e.x - this.px, e.y - this.py);
@@ -2782,7 +3395,7 @@ export class GameEngine {
         }
       }
 
-      if (this.zone === 'cave') {
+      if (this.isCombatZone()) {
         const hitSet = dg.phase === 'out' ? dg.outHitIds : dg.backHitIds;
         for (const enemy of this.enemies) {
           if (enemy.state === 'ko' || enemy.hp <= 0 || hitSet.has(enemy.id)) continue;
@@ -2832,7 +3445,7 @@ export class GameEngine {
   }
 
   private processSwingHits(): void {
-    if (this.zone !== 'cave') return;
+    if (!this.isCombatZone()) return;
     const isPick = this.swingTool === 'pickaxe';
     const wtCfg = WEAPON_TYPE_STATS[getWeaponType(this.weapon)];
     const reach = isPick ? 48 : wtCfg.range;
@@ -3156,10 +3769,15 @@ export class GameEngine {
   private breakOreNode(index: number): void {
     const ore = this.ores[index];
     this.ores.splice(index, 1);
+    const astMeta = this.spaceAsteroidMeta.get(ore.id);
+    if (astMeta) {
+      this.spaceMinedAsteroidIds.add(astMeta.spaceId);
+      this.spaceAsteroidMeta.delete(ore.id);
+    }
     if (ore.sparkling) {
       sound.playSparklingOreFound();
       this.spawnBurst(ore.x, ore.y, 26, '#facc15', '#38bdf8');
-      this.showToast('Sparkling Ore cracked! Jackpot loot!');
+      this.showToast(astMeta?.exclusive ? 'Rare Space Asteroid cracked!' : 'Sparkling Ore cracked! Jackpot loot!');
     } else {
       sound.playOreBreak();
     }
@@ -3190,9 +3808,10 @@ export class GameEngine {
       }
     }
 
-    // Occasionally reveal a Lv.1 elemental gem inside rare cave rocks
+    // Reveal gems (Lv.1 in caves, up to Lv.3 in Space!)
     if (ore.gemDrop) {
       const gemDef = GEMS[ore.gemDrop];
+      const dropLevel = ore.gemDropLevel ?? 1;
       const ang = Math.random() * Math.PI * 2;
       this.spawnBurst(ore.x, ore.y, 12, gemDef.color, gemDef.highlight);
       this.pickups.push({
@@ -3200,7 +3819,7 @@ export class GameEngine {
         kind: 'gem',
         oreId: 'coal',
         gemType: ore.gemDrop,
-        gemLevel: 1,
+        gemLevel: dropLevel,
         x: ore.x,
         y: ore.y,
         vx: Math.cos(ang) * 52,
@@ -3255,16 +3874,44 @@ export class GameEngine {
       });
     }
 
+    const spaceEid = this.spaceEnemyIdMap.get(enemy.id);
+    if (spaceEid) {
+      this.spaceKilledEnemyIds.add(spaceEid);
+      this.spaceEnemyIdMap.delete(enemy.id);
+    }
+
+    // Amethyst / Beta Amethyst gem: summon orbiting scrap/meteor (1) or glowing stars (2) on kill!
+    if (this.weapon.infusedGem?.type === 'amethyst') {
+      const evolved = Boolean(this.weapon.infusedGem.evolved);
+      this.amethystOrbs = addAmethystOrbs(
+        this.amethystOrbs,
+        evolved,
+        () => this.nextEntityId++,
+        Math.random,
+      );
+      this.spawnBurst(
+        this.px,
+        this.py,
+        evolved ? 10 : 6,
+        evolved ? '#fde047' : '#c084fc',
+        '#ffffff',
+      );
+    }
+
     if (enemy.isBoss) {
-      const firstKill = !this.defeatedBossDepths.includes(this.depth);
-      const gemChance = getBossGemDropChance(this.depth, this.defeatedBossDepths);
+      const inSpace = this.zone === 'space' || this.zone === 'spaceship';
+      const firstKill = !inSpace && !this.defeatedBossDepths.includes(this.depth);
+      const gemChance = inSpace ? 1.0 : getBossGemDropChance(this.depth, this.defeatedBossDepths);
       if (firstKill) {
         this.defeatedBossDepths = [...this.defeatedBossDepths, this.depth];
         this.saveToStorage();
       }
 
       if (Math.random() < gemChance) {
-        const gemDrop = GEM_ORDER[Math.floor(Math.random() * GEM_ORDER.length)];
+        const gemDrop = inSpace
+          ? rollSpaceGemType(Math.random)
+          : CAVE_GEM_ORDER[Math.floor(Math.random() * CAVE_GEM_ORDER.length)];
+        const gemLevel = inSpace ? rollSpaceGemLevel(Math.random) : 1;
         const gemDef = GEMS[gemDrop];
         this.spawnBurst(enemy.x, enemy.y, 18, gemDef.color, gemDef.highlight);
         this.pickups.push({
@@ -3272,7 +3919,7 @@ export class GameEngine {
           kind: 'gem',
           oreId: 'coal',
           gemType: gemDrop,
-          gemLevel: 1,
+          gemLevel,
           x: enemy.x,
           y: enemy.y,
           vx: Math.cos(eAng + 1.5) * 52,
@@ -3283,11 +3930,134 @@ export class GameEngine {
           age: 0,
         });
         this.showToast(
-          firstKill ? `DEFEATED ${enemy.name}! First-Kill Gem!` : `DEFEATED ${enemy.name}!`,
+          inSpace
+            ? `DEFEATED ${enemy.name}! Space Lv.${gemLevel} ${gemDef.name} dropped!`
+            : firstKill
+              ? `DEFEATED ${enemy.name}! First-Kill Gem!`
+              : `DEFEATED ${enemy.name}!`,
         );
       } else {
         this.showToast(`DEFEATED ${enemy.name}!`);
       }
+    }
+  }
+
+  private updateAmethystRing(dt: number): void {
+    const infused = this.weapon.infusedGem;
+    const isAmethyst = infused?.type === 'amethyst';
+    const gemLevel = infused?.level ?? 1;
+
+    if (!isAmethyst && this.amethystOrbs.length > 0) {
+      this.amethystOrbs = [];
+    }
+
+    // Orbit ring & check enemy contact hits (3 hits -> explode into shrapnel!)
+    const spinSpeed = 2.6;
+    for (let i = 0; i < this.amethystOrbs.length; i++) {
+      const orb = this.amethystOrbs[i];
+      orb.angle += spinSpeed * dt;
+      if (orb.hitFlash > 0) orb.hitFlash = Math.max(0, orb.hitFlash - dt);
+      for (const key of Object.keys(orb.cooldowns)) {
+        const nid = Number(key);
+        orb.cooldowns[nid] -= dt;
+        if (orb.cooldowns[nid] <= 0) delete orb.cooldowns[nid];
+      }
+    }
+
+    for (let i = this.amethystOrbs.length - 1; i >= 0; i--) {
+      const orb = this.amethystOrbs[i];
+      const pos = getAmethystOrbWorldPos(this.px, this.py, orb, AMETHYST_RING_RADIUS);
+      for (const enemy of this.enemies) {
+        if (enemy.state === 'ko' || enemy.hp <= 0) continue;
+        if ((orb.cooldowns[enemy.id] ?? 0) > 0) continue;
+        if (Math.hypot(enemy.x - pos.x, enemy.y - pos.y) <= enemy.radius + 11) {
+          orb.cooldowns[enemy.id] = 0.45;
+          const res = hitAmethystOrb(
+            this.amethystOrbs,
+            orb.id,
+            pos.x,
+            pos.y,
+            this.weapon.damage || 16,
+            gemLevel,
+            () => this.nextEntityId++,
+          );
+          this.amethystOrbs = res.survivingOrbs;
+          enemy.hp -= res.contactDamage;
+          enemy.hitFlashTimer = 0.06;
+          this.spawnFloatingText(enemy.x, enemy.y - 16, `${res.contactDamage}`, orb.isStar ? '#fde047' : '#d8b4fe');
+          this.spawnBurst(pos.x, pos.y, res.exploded ? 18 : 6, orb.isStar ? '#fef08a' : '#c084fc', '#ffffff');
+          if (enemy.hp <= 0) {
+            enemy.state = 'ko';
+            enemy.koTimer = 0.3;
+            enemy.hasToken = false;
+            this.stats.monstersDefeated += 1;
+            this.dropMonsterLoot(enemy);
+            this.hudDirty = true;
+          }
+          if (res.exploded) {
+            sound.playEnemyHit(true);
+            this.amethystShrapnels.push(...res.shrapnel);
+            break;
+          }
+          sound.playEnemyHit(false);
+        }
+      }
+    }
+
+    // Update exploded shrapnel (Beta Amethyst star shrapnels glow & home onto enemies!)
+    for (let i = this.amethystShrapnels.length - 1; i >= 0; i--) {
+      const sh = this.amethystShrapnels[i];
+      sh.life -= dt;
+      if (sh.life <= 0) {
+        this.amethystShrapnels.splice(i, 1);
+        continue;
+      }
+      if (sh.homing) {
+        let best: Enemy | null = null;
+        let bestDist = 260;
+        for (const e of this.enemies) {
+          if (e.state === 'ko' || e.hp <= 0) continue;
+          const d = Math.hypot(e.x - sh.x, e.y - sh.y);
+          if (d < bestDist) {
+            bestDist = d;
+            best = e;
+          }
+        }
+        if (best) {
+          const spd = Math.hypot(sh.vx, sh.vy) || 260;
+          const tx = ((best.x - sh.x) / (bestDist || 1)) * spd;
+          const ty = ((best.y - sh.y) / (bestDist || 1)) * spd;
+          sh.vx += (tx - sh.vx) * Math.min(1, dt * 8);
+          sh.vy += (ty - sh.vy) * Math.min(1, dt * 8);
+        }
+      }
+      sh.x += sh.vx * dt;
+      sh.y += sh.vy * dt;
+      if (sh.glowing && Math.random() < dt * 18) {
+        this.spawnBurst(sh.x, sh.y, 1, '#fef08a', '#c084fc');
+      }
+
+      let hit = false;
+      for (const enemy of this.enemies) {
+        if (enemy.state === 'ko' || enemy.hp <= 0) continue;
+        if (Math.hypot(enemy.x - sh.x, enemy.y - sh.y) <= enemy.radius + 7) {
+          enemy.hp -= sh.damage;
+          enemy.hitFlashTimer = 0.06;
+          this.spawnFloatingText(enemy.x, enemy.y - 14, `${sh.damage}`, sh.color);
+          this.spawnBurst(sh.x, sh.y, 7, sh.color, '#ffffff');
+          if (enemy.hp <= 0) {
+            enemy.state = 'ko';
+            enemy.koTimer = 0.3;
+            enemy.hasToken = false;
+            this.stats.monstersDefeated += 1;
+            this.dropMonsterLoot(enemy);
+            this.hudDirty = true;
+          }
+          hit = true;
+          break;
+        }
+      }
+      if (hit) this.amethystShrapnels.splice(i, 1);
     }
   }
 
@@ -3353,16 +4123,17 @@ export class GameEngine {
           this.spawnFloatingText(p.x, p.y - 10, `+${p.amount} Essence`, '#f0abfc');
         } else if (p.kind === 'gem' && p.gemType) {
           const def = GEMS[p.gemType];
+          const gemLvl = Math.max(1, Math.min(MAX_GEM_LEVEL, p.gemLevel ?? 1));
           const found: SocketGem = {
             id: `gem_${Date.now()}_${this.nextEntityId++}`,
             type: p.gemType,
-            level: 1,
+            level: gemLvl,
           };
           this.satchelGems = [...this.satchelGems, found];
           this.stats.gemsFound += 1;
           sound.playPickup();
-          this.spawnFloatingText(p.x, p.y - 12, `+1 Lv.1 ${def.name}`, def.highlight);
-          this.showToast(`Found Lv.1 ${def.name} Gem!`);
+          this.spawnFloatingText(p.x, p.y - 12, `+1 Lv.${gemLvl} ${def.name}`, def.highlight);
+          this.showToast(`Found Lv.${gemLvl} ${def.name} Gem!`);
         } else {
           this.satchel[p.oreId] = (this.satchel[p.oreId] ?? 0) + p.amount;
           this.stats.oresMined += p.amount;
@@ -3906,6 +4677,11 @@ export class GameEngine {
     this.hudDirty = true;
 
     if (this.hp <= 0) {
+      if (this.zone === 'space' || this.zone === 'spaceship') {
+        this.triggerSpaceDeath();
+        return;
+      }
+      this.lastDeathWasSpace = false;
       // Cave defeat: drop partial unbanked satchel ores, essences & gems, bank remainder, transition to gameover
       const { keptSatchel, lostCount } = applyCaveDefeat(this.satchel);
       const { nextStash } = bankSatchelToStash(this.stash, keptSatchel);
@@ -3927,8 +4703,15 @@ export class GameEngine {
   }
 
   private isTileBlocked(tx: number, ty: number): boolean {
+    if (this.zone === 'space') {
+      return false; // Infinite open space!
+    }
     if (this.zone === 'surface') {
       if (tx < 0 || ty < 0 || tx >= SURFACE_WIDTH || ty >= SURFACE_HEIGHT) return true;
+      // Allow walking onto the cottage roof ladder & chimney so players can enter the Space Portal!
+      if (tx >= 5 && tx <= 7 && ty >= 3 && ty <= 9) {
+        return false;
+      }
       const t = this.surfaceTiles[ty * SURFACE_WIDTH + tx];
       if (t === 3 || t === 4 || t === 5) return true;
       if (tx === ANVIL_TILE.x && ty === ANVIL_TILE.y) return true;
@@ -3948,18 +4731,22 @@ export class GameEngine {
   private moveCircleWithCollisions(dx: number, dy: number): void {
     const r = this.pRadius;
     const tryMove = (nx: number, ny: number): boolean => {
-      const minTx = Math.floor((nx - r) / TILE_SIZE);
-      const maxTx = Math.floor((nx + r) / TILE_SIZE);
-      const minTy = Math.floor((ny - r) / TILE_SIZE);
-      const maxTy = Math.floor((ny + r) / TILE_SIZE);
-      for (let ty = minTy; ty <= maxTy; ty++) {
-        for (let tx = minTx; tx <= maxTx; tx++) {
-          if (this.isTileBlocked(tx, ty)) return false;
+      if (this.zone !== 'space') {
+        const minTx = Math.floor((nx - r) / TILE_SIZE);
+        const maxTx = Math.floor((nx + r) / TILE_SIZE);
+        const minTy = Math.floor((ny - r) / TILE_SIZE);
+        const maxTy = Math.floor((ny + r) / TILE_SIZE);
+        for (let ty = minTy; ty <= maxTy; ty++) {
+          for (let tx = minTx; tx <= maxTx; tx++) {
+            if (this.isTileBlocked(tx, ty)) return false;
+          }
         }
       }
-      if (this.zone === 'cave') {
+      if (this.zone === 'cave' || this.zone === 'space') {
         for (const ore of this.ores) {
-          if (Math.hypot(nx - ore.x, ny - ore.y) < r + 11) return false;
+          const meta = this.spaceAsteroidMeta.get(ore.id);
+          const colR = meta ? meta.radius * 0.72 : 11;
+          if (Math.hypot(nx - ore.x, ny - ore.y) < r + colR) return false;
         }
       }
       return true;
@@ -4130,6 +4917,10 @@ export class GameEngine {
 
     if (this.zone === 'surface') {
       this.renderSurface(ctx);
+    } else if (this.zone === 'space') {
+      this.renderSpace(ctx);
+    } else if (this.zone === 'spaceship') {
+      this.renderSpaceship(ctx);
     } else {
       this.renderCave(ctx);
     }
@@ -4289,6 +5080,14 @@ export class GameEngine {
       }
       mctx.fillStyle = '#57534e';
       mctx.fillRect(cx + 28, cy - 14, 24, 34);
+      // Wooden roof ladder leading up to the chimney (walkable access to Space Portal!)
+      mctx.fillStyle = '#5c3a21';
+      mctx.fillRect(cx + 31, cy + 20, 3, 134);
+      mctx.fillRect(cx + 46, cy + 20, 3, 134);
+      mctx.fillStyle = '#a16207';
+      for (let ly = cy + 28; ly < cy + 150; ly += 14) {
+        mctx.fillRect(cx + 31, ly, 18, 3);
+      }
       if (santa) {
         mctx.fillStyle = '#f8fafc';
         mctx.fillRect(cx + 26, cy - 16, 28, 6);
@@ -4456,6 +5255,35 @@ export class GameEngine {
       this.rebuildMapCache();
     }
     ctx.drawImage(this.mapCacheCanvas, 0, 0);
+
+    // Swirling Chimney Space Portal when wearing any Cosmic or Celestial gear!
+    if (hasAnyCosmicGearEquipped(this.weapon, this.pickaxe, this.armor)) {
+      const px = CHIMNEY_WORLD_POS.x;
+      const py = CHIMNEY_WORLD_POS.y;
+      const pulse = 1 + Math.sin(this.elapsed * 5.2) * 0.1;
+      ctx.save();
+      ctx.translate(px, py);
+      const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, 30 * pulse);
+      grad.addColorStop(0, 'rgba(224, 242, 254, 0.95)');
+      grad.addColorStop(0.35, 'rgba(56, 189, 248, 0.78)');
+      grad.addColorStop(0.7, 'rgba(168, 85, 247, 0.55)');
+      grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, 30 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#67e8f9';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 18 * pulse, this.elapsed * 4, this.elapsed * 4 + Math.PI * 1.4);
+      ctx.stroke();
+      ctx.strokeStyle = '#e879f9';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 13 * pulse, -this.elapsed * 5, -this.elapsed * 5 + Math.PI * 1.3);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Animated Forge Furnace & Depth Signpost
     const furnaceFrame: 0 | 1 = Math.floor(this.elapsed * 6) % 2 === 0 ? 0 : 1;
@@ -4634,6 +5462,309 @@ export class GameEngine {
       ctx.fillRect(spot.x - 11, fenceY + 4, 4, 4);
       ctx.fillRect(spot.x + 7, fenceY + 4, 4, 4);
     }
+  }
+
+  private renderSpaceBackdrop(ctx: CanvasRenderingContext2D): void {
+    this.initSpaceStars();
+    const halfW = this.viewW / (2 * this.zoom) + 60;
+    const halfH = this.viewH / (2 * this.zoom) + 60;
+    ctx.fillStyle = '#04030e';
+    ctx.fillRect(this.camX - halfW, this.camY - halfH, halfW * 2, halfH * 2);
+
+    // Soft parallax nebula wash
+    const neb = ctx.createRadialGradient(
+      this.camX - Math.sin(this.elapsed * 0.08) * 60,
+      this.camY - 40,
+      40,
+      this.camX,
+      this.camY,
+      Math.max(halfW, halfH) * 1.05,
+    );
+    neb.addColorStop(0, 'rgba(88, 28, 135, 0.28)');
+    neb.addColorStop(0.5, 'rgba(14, 116, 144, 0.14)');
+    neb.addColorStop(1, 'rgba(4, 3, 14, 0)');
+    ctx.fillStyle = neb;
+    ctx.fillRect(this.camX - halfW, this.camY - halfH, halfW * 2, halfH * 2);
+
+    // Parallax stars tiling smoothly across infinite space
+    const spanW = halfW * 2;
+    const spanH = halfH * 2;
+    for (const st of this.spaceStarSeeds) {
+      const px = this.camX - halfW + ((((st.x * 1600 - this.camX * 0.18) % spanW) + spanW) % spanW);
+      const py = this.camY - halfH + ((((st.y * 1200 - this.camY * 0.18) % spanH) + spanH) % spanH);
+      ctx.globalAlpha = 0.45 + Math.sin(this.elapsed * 2.5 + st.p) * 0.35;
+      ctx.fillStyle = st.c;
+      ctx.fillRect(Math.round(px), Math.round(py), st.s, st.s);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private renderSpaceEntities(ctx: CanvasRenderingContext2D): void {
+    // Pickups
+    for (const p of this.pickups) {
+      const bob = Math.sin(this.elapsed * 5 + p.id) * 2;
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + 6, 7, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (p.kind === 'gem' && p.gemType) {
+        const gd = GEMS[p.gemType];
+        ctx.fillStyle = gd.color;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - p.z - 6 + bob);
+        ctx.lineTo(p.x + 6, p.y - p.z + bob);
+        ctx.lineTo(p.x, p.y - p.z + 6 + bob);
+        ctx.lineTo(p.x - 6, p.y - p.z + bob);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = gd.highlight;
+        ctx.fillRect(p.x - 2, p.y - p.z - 3 + bob, 3, 3);
+      } else if (p.kind === 'essence') {
+        ctx.fillStyle = '#c084fc';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - p.z + bob, 5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const def = ORES[p.oreId];
+        ctx.fillStyle = def.color;
+        ctx.fillRect(p.x - 5, p.y - p.z - 5 + bob, 10, 10);
+        ctx.fillStyle = def.highlight;
+        ctx.fillRect(p.x - 3, p.y - p.z - 3 + bob, 4, 4);
+      }
+    }
+
+    // Space alien monsters & Nebula Warden
+    for (const e of this.enemies) {
+      const frame: 0 | 1 = Math.floor(this.elapsed * 5 + e.id) % 2 === 0 ? 0 : 1;
+      const sprite = getEnemySprite(e.kind, frame);
+      const size = e.isBoss ? 52 : 30;
+      ctx.save();
+      ctx.translate(Math.round(e.x), Math.round(e.y));
+      if (e.state === 'ko') {
+        ctx.globalAlpha = Math.max(0, e.koTimer / 0.3);
+        ctx.rotate((1 - e.koTimer / 0.3) * 1.2 * e.facing);
+      }
+      if (e.isBoss && e.state !== 'ko') {
+        const pulse = 1 + Math.sin(this.elapsed * 6) * 0.08;
+        ctx.strokeStyle = 'rgba(103,232,249,0.75)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 26 * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.scale(e.facing, 1);
+      ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
+      if (e.hitFlashTimer > 0) {
+        ctx.fillStyle = 'rgba(255,255,255,0.7)';
+        ctx.fillRect(-size / 2 + 2, -size / 2 + 2, size - 4, size - 4);
+      }
+      if (this.settings.santaTheme) {
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.moveTo(-7, -size / 2 + 4);
+        ctx.lineTo(7, -size / 2 + 4);
+        ctx.lineTo(2, -size / 2 - 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(-8, -size / 2 + 2, 16, 3);
+      }
+      ctx.restore();
+      if (e.state !== 'ko' && (e.hp < e.maxHp || e.isBoss)) {
+        const w = e.isBoss ? 44 : 24;
+        ctx.fillStyle = '#09090b';
+        ctx.fillRect(e.x - w / 2, e.y - size / 2 - 6, w, 4);
+        ctx.fillStyle = e.isBoss ? '#67e8f9' : '#f43f5e';
+        ctx.fillRect(e.x - w / 2 + 1, e.y - size / 2 - 5, Math.max(0, (w - 2) * (e.hp / e.maxHp)), 2);
+      }
+    }
+
+    // Enemy projectiles
+    for (const pr of this.projectiles) {
+      ctx.fillStyle = pr.color;
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, pr.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Amethyst / Beta Amethyst exploded shrapnels
+    for (const sh of this.amethystShrapnels) {
+      ctx.save();
+      ctx.translate(sh.x, sh.y);
+      ctx.rotate(Math.atan2(sh.vy, sh.vx));
+      if (sh.glowing) {
+        ctx.shadowColor = '#fde047';
+        ctx.shadowBlur = 10;
+      }
+      ctx.fillStyle = sh.color;
+      ctx.beginPath();
+      ctx.moveTo(6, 0);
+      ctx.lineTo(-4, -3);
+      ctx.lineTo(-2, 0);
+      ctx.lineTo(-4, 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  private renderSpace(ctx: CanvasRenderingContext2D): void {
+    this.renderSpaceBackdrop(ctx);
+
+    // Return Earth portal beacon at (0,0)
+    const pPulse = 1 + Math.sin(this.elapsed * 4.5) * 0.08;
+    const beacon = ctx.createRadialGradient(0, 0, 4, 0, 0, 44 * pPulse);
+    beacon.addColorStop(0, 'rgba(186, 230, 253, 0.95)');
+    beacon.addColorStop(0.45, 'rgba(56, 189, 248, 0.55)');
+    beacon.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = beacon;
+    ctx.beginPath();
+    ctx.arc(0, 0, 44 * pPulse, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#67e8f9';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 26 * pPulse, this.elapsed * 2, this.elapsed * 2 + Math.PI * 1.5);
+    ctx.stroke();
+
+    // Alien Spaceships floating as enterable mini-dungeon docks
+    for (const s of this.spaceShips) {
+      const done = this.spaceClearedShipKeys.has(s.key);
+      ctx.save();
+      ctx.translate(s.x, s.y + Math.sin(this.elapsed * 2 + s.seed) * 4);
+      // Tractor beam
+      const beam = ctx.createLinearGradient(0, 8, 0, 48);
+      beam.addColorStop(0, done ? 'rgba(74,222,128,0.22)' : 'rgba(56,189,248,0.34)');
+      beam.addColorStop(1, 'rgba(56,189,248,0)');
+      ctx.fillStyle = beam;
+      ctx.beginPath();
+      ctx.moveTo(-18, 12);
+      ctx.lineTo(18, 12);
+      ctx.lineTo(30, 48);
+      ctx.lineTo(-30, 48);
+      ctx.closePath();
+      ctx.fill();
+      // Saucer dome & hull
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.ellipse(0, 2, 46, 20, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = done ? '#334155' : '#475569';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 42, 17, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = done ? '#4ade80' : '#22d3ee';
+      ctx.beginPath();
+      ctx.ellipse(0, -10, 20, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.fillRect(-10, -15, 8, 3);
+      for (let i = -3; i <= 3; i++) {
+        ctx.fillStyle = (Math.floor(this.elapsed * 6) + i) % 2 === 0 ? '#fde047' : '#e879f9';
+        ctx.fillRect(i * 11 - 2, 6, 4, 3);
+      }
+      ctx.restore();
+    }
+
+    // Floating Celestial thrown-out gear relics
+    for (const rel of this.spaceRelics) {
+      const bob = Math.sin(this.elapsed * 4) * 4;
+      ctx.save();
+      ctx.translate(rel.x, rel.y + bob);
+      const rg = ctx.createRadialGradient(0, 0, 2, 0, 0, 30);
+      rg.addColorStop(0, 'rgba(254, 249, 195, 0.9)');
+      rg.addColorStop(0.5, 'rgba(103, 232, 249, 0.55)');
+      rg.addColorStop(1, 'rgba(168, 85, 247, 0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(0, 0, 30, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = rel.item.color;
+      ctx.fillRect(-5, -14, 10, 24);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-2, -12, 4, 18);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(-9, 2, 18, 4);
+      ctx.restore();
+    }
+
+    // Floating Asteroids (minable for normal, Space Variant, and Space-Exclusive ores!)
+    for (const ore of this.ores) {
+      const meta = this.spaceAsteroidMeta.get(ore.id);
+      const r = meta?.radius ?? 20;
+      const def = meta ? ORES[meta.oreId] : ORES.iron;
+      const shake = ore.shakeTimer > 0 ? Math.sin(this.elapsed * 80) * 2.5 : 0;
+      ctx.save();
+      ctx.translate(ore.x + shake, ore.y);
+      ctx.fillStyle = meta?.exclusive ? '#1e1b4b' : meta?.variant ? '#312e81' : '#334155';
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2 + (meta?.seed ?? 0);
+        const rr = r * (0.86 + ((i * 7 + (meta?.seed ?? 0)) % 5) * 0.05);
+        if (i === 0) ctx.moveTo(Math.cos(ang) * rr, Math.sin(ang) * rr);
+        else ctx.lineTo(Math.cos(ang) * rr, Math.sin(ang) * rr);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = meta?.exclusive ? '#67e8f9' : meta?.variant ? '#c084fc' : '#64748b';
+      ctx.lineWidth = meta?.exclusive ? 2.2 : 1.5;
+      ctx.stroke();
+
+      // Glowing ore crystal vein specks inside the asteroid
+      ctx.fillStyle = ore.hitFlashTimer > 0 ? '#ffffff' : def.highlight;
+      ctx.fillRect(-r * 0.35, -r * 0.25, 5, 4);
+      ctx.fillRect(r * 0.15, r * 0.08, 4, 4);
+      ctx.fillRect(-r * 0.08, r * 0.28, 3, 3);
+      if (ore.hp < ore.maxHp) {
+        ctx.fillStyle = '#09090b';
+        ctx.fillRect(-16, -r - 8, 32, 4);
+        ctx.fillStyle = meta?.exclusive ? '#67e8f9' : '#38bdf8';
+        ctx.fillRect(-15, -r - 7, Math.max(0, 30 * (ore.hp / ore.maxHp)), 2);
+      }
+      ctx.restore();
+    }
+
+    this.renderSpaceEntities(ctx);
+  }
+
+  private renderSpaceship(ctx: CanvasRenderingContext2D): void {
+    this.renderSpaceBackdrop(ctx);
+    const w = SPACESHIP_ROOM_COLS * TILE_SIZE;
+    const h = SPACESHIP_ROOM_ROWS * TILE_SIZE;
+    // Metallic sci-fi hull floor
+    for (let y = 0; y < SPACESHIP_ROOM_ROWS; y++) {
+      for (let x = 0; x < SPACESHIP_ROOM_COLS; x++) {
+        const edge = x === 0 || y === 0 || x === SPACESHIP_ROOM_COLS - 1 || y === SPACESHIP_ROOM_ROWS - 1;
+        ctx.fillStyle = edge ? '#0f172a' : (x + y) % 2 === 0 ? '#1e293b' : '#253147';
+        ctx.fillRect(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+        if (edge) {
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x * TILE_SIZE + 2, y * TILE_SIZE + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+        }
+      }
+    }
+    // Glowing airlock exit pad
+    const ex = w / 2;
+    const ey = (SPACESHIP_ROOM_ROWS - 2.2) * TILE_SIZE;
+    ctx.fillStyle = 'rgba(34,211,238,0.28)';
+    ctx.beginPath();
+    ctx.arc(ex, ey, 28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#67e8f9';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(ex, ey, 20, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Subtle alien reactor ring in center
+    ctx.strokeStyle = this.spaceshipCleared ? 'rgba(74,222,128,0.35)' : 'rgba(192,132,252,0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, 54, 0, Math.PI * 2);
+    ctx.stroke();
+
+    this.renderSpaceEntities(ctx);
   }
 
   private renderCave(ctx: CanvasRenderingContext2D): void {
@@ -5051,30 +6182,40 @@ export class GameEngine {
     const walkFrame: 0 | 1 =
       Math.hypot(this.pvx, this.pvy) > 15 ? (Math.floor(this.walkDist / 12) % 2 === 0 ? 0 : 1) : 0;
     const sprite = getPlayerSprite(walkFrame, this.armor.color, this.armor.accentColor);
+    const hasCelestial = Boolean(
+      this.weapon.isCelestial || this.pickaxe.isCelestial || this.armor.isCelestial,
+    );
     const hasCosmic = Boolean(
-      this.weapon.isCosmic || this.pickaxe.isCosmic || this.armor.isCosmic,
+      hasCelestial || isCosmicOrCelestial(this.weapon) || isCosmicOrCelestial(this.pickaxe) || isCosmicOrCelestial(this.armor),
     );
 
     ctx.save();
     ctx.translate(Math.round(this.px), Math.round(this.py));
 
-    // Cosmic Glimmer aura around the blacksmith when wearing Cosmic gear
+    // Celestial (+50%) or Cosmic (+20%) glimmer aura
     if (hasCosmic) {
-      const auraPulse = 1 + Math.sin(this.elapsed * 4.5) * 0.1;
-      const rad = 22 * auraPulse;
+      const auraPulse = 1 + Math.sin(this.elapsed * (hasCelestial ? 6.5 : 4.5)) * 0.12;
+      const rad = (hasCelestial ? 28 : 22) * auraPulse;
       const cosmicGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, rad);
-      cosmicGrad.addColorStop(0, 'rgba(192, 132, 252, 0.34)');
-      cosmicGrad.addColorStop(0.55, 'rgba(56, 189, 248, 0.22)');
-      cosmicGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      if (hasCelestial) {
+        cosmicGrad.addColorStop(0, 'rgba(254, 249, 195, 0.48)');
+        cosmicGrad.addColorStop(0.45, 'rgba(103, 232, 249, 0.34)');
+        cosmicGrad.addColorStop(0.8, 'rgba(192, 132, 252, 0.2)');
+        cosmicGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      } else {
+        cosmicGrad.addColorStop(0, 'rgba(192, 132, 252, 0.34)');
+        cosmicGrad.addColorStop(0.55, 'rgba(56, 189, 248, 0.22)');
+        cosmicGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      }
       ctx.fillStyle = cosmicGrad;
       ctx.beginPath();
       ctx.arc(0, 0, rad, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = 'rgba(232, 121, 249, 0.55)';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = hasCelestial ? 'rgba(103, 232, 249, 0.85)' : 'rgba(232, 121, 249, 0.55)';
+      ctx.lineWidth = hasCelestial ? 1.8 : 1.2;
       ctx.beginPath();
-      ctx.ellipse(0, 4, 17 * auraPulse, 9 * auraPulse, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 4, (hasCelestial ? 21 : 17) * auraPulse, (hasCelestial ? 11 : 9) * auraPulse, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else if (this.weapon.isMaster) {
       const mPulse = 1 + Math.sin(this.elapsed * 5.2) * 0.09;
@@ -5128,16 +6269,74 @@ export class GameEngine {
     // Render held tool + swing arc
     this.renderPlayerTool(ctx);
 
-    // Orbiting cosmic starlight glints in foreground around character
+    // Amethyst / Beta Amethyst orbiting ring of scraps, meteors, or glowing stars
+    if (this.weapon.infusedGem?.type === 'amethyst' && this.amethystOrbs.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = this.weapon.infusedGem.evolved
+        ? 'rgba(253,224,71,0.38)'
+        : 'rgba(192,132,252,0.34)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, AMETHYST_RING_RADIUS, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (const orb of this.amethystOrbs) {
+        const ox = Math.cos(orb.angle) * AMETHYST_RING_RADIUS;
+        const oy = Math.sin(orb.angle) * AMETHYST_RING_RADIUS;
+        ctx.save();
+        ctx.translate(ox, oy);
+        if (orb.isStar) {
+          ctx.shadowColor = '#fde047';
+          ctx.shadowBlur = 10;
+          ctx.fillStyle = orb.hitFlash > 0 ? '#ffffff' : '#fef08a';
+          ctx.beginPath();
+          for (let k = 0; k < 10; k++) {
+            const ang = (k / 10) * Math.PI * 2 - Math.PI / 2 + this.elapsed * 3;
+            const rr = k % 2 === 0 ? 7.5 : 3.4;
+            if (k === 0) ctx.moveTo(Math.cos(ang) * rr, Math.sin(ang) * rr);
+            else ctx.lineTo(Math.cos(ang) * rr, Math.sin(ang) * rr);
+          }
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.fillStyle = orb.hitFlash > 0 ? '#ffffff' : orb.kind === 'meteor' ? '#7c3aed' : '#94a3b8';
+          ctx.beginPath();
+          ctx.arc(0, 0, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = orb.kind === 'meteor' ? '#e879f9' : '#e2e8f0';
+          ctx.fillRect(-2, -2, 3, 3);
+        }
+        // Remaining hit pips (3 max)
+        const left = orb.maxHits - orb.hits;
+        for (let h = 0; h < orb.maxHits; h++) {
+          ctx.fillStyle = h < left ? (orb.isStar ? '#fde047' : '#d8b4fe') : '#1e1b4b';
+          ctx.fillRect(-5 + h * 4, 8, 2.5, 2);
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // Orbiting cosmic/celestial starlight glints in foreground around character
     if (hasCosmic) {
-      for (let i = 0; i < 4; i++) {
-        const ang = this.elapsed * 2.4 + i * (Math.PI / 2);
-        const sx = Math.cos(ang) * 18;
-        const sy = Math.sin(ang) * 12 - 2;
+      const sparkCount = hasCelestial ? 7 : 4;
+      for (let i = 0; i < sparkCount; i++) {
+        const ang = this.elapsed * (hasCelestial ? 3.4 : 2.4) + i * ((Math.PI * 2) / sparkCount);
+        const sx = Math.cos(ang) * (hasCelestial ? 22 : 18);
+        const sy = Math.sin(ang) * (hasCelestial ? 15 : 12) - 2;
         const twinkle = 0.55 + Math.sin(this.elapsed * 8 + i * 1.7) * 0.45;
         ctx.save();
         ctx.globalAlpha = twinkle;
-        ctx.fillStyle = i % 2 === 0 ? '#e879f9' : '#7dd3fc';
+        ctx.fillStyle = hasCelestial
+          ? i % 3 === 0
+            ? '#fef08a'
+            : i % 3 === 1
+              ? '#67e8f9'
+              : '#e879f9'
+          : i % 2 === 0
+            ? '#e879f9'
+            : '#7dd3fc';
         ctx.fillRect(sx - 2, sy - 0.6, 4, 1.2);
         ctx.fillRect(sx - 0.6, sy - 2, 1.2, 4);
         ctx.fillStyle = '#fef9c3';
@@ -5528,14 +6727,21 @@ export class GameEngine {
 
     const biome = getBiomeForDepth(this.depth);
     const livingBoss =
-      this.zone === 'cave'
+      this.isCombatZone()
         ? this.enemies.find((e) => e.isBoss && e.state !== 'ko' && e.hp > 0)
         : undefined;
     this.onHudUpdate({
       phase: this.phase,
       zone: this.zone,
       depth: this.depth,
-      biomeName: this.zone === 'surface' ? 'Garden Smithy' : biome.name,
+      biomeName:
+        this.zone === 'surface'
+          ? 'Garden Smithy'
+          : this.zone === 'space'
+            ? 'Deep Space'
+            : this.zone === 'spaceship'
+              ? 'Alien Spaceship'
+              : biome.name,
       hp: Math.round(this.hp),
       maxHp: Math.round(this.maxHp),
       activeTool: this.activeTool,
@@ -5561,7 +6767,7 @@ export class GameEngine {
       muted: sound.muted,
       prompt: this.getCurrentPrompt(),
       toastText: this.toastText,
-      livingEnemiesCount: this.zone === 'cave' ? countLivingEnemies(this.enemies) : 0,
+      livingEnemiesCount: this.isCombatZone() ? countLivingEnemies(this.enemies) : 0,
       activeBoss: livingBoss
         ? {
             name: livingBoss.name,
@@ -5582,6 +6788,16 @@ export class GameEngine {
       neighborModalOpen: this.neighborModalOpen,
       activeNeighbor: this.activeNeighbor ? { ...this.activeNeighbor } : null,
       saveSlots: this.getSaveSlotSummaries(),
+      cheatCodesUsed: [...this.cheatCodesUsed],
+      spaceUnlocked: this.spaceUnlocked,
+      lastDeathWasSpace: this.lastDeathWasSpace,
+      hasCosmicEquipped: hasAnyCosmicGearEquipped(this.weapon, this.pickaxe, this.armor),
+      oxygen: Math.max(0, this.oxygen),
+      maxOxygen: Math.max(0, this.maxOxygen),
+      spaceshipWave: this.spaceshipWave,
+      spaceshipTotalWaves: SPACESHIP_TOTAL_WAVES,
+      spaceshipCleared: this.spaceshipCleared,
+      amethystOrbCount: this.amethystOrbs.length,
       stats: { ...this.stats },
     });
   }
@@ -5628,6 +6844,8 @@ export class GameEngine {
       upgrades: { ...this.upgrades },
       defeatedBossDepths: [...this.defeatedBossDepths],
       activeNeighbor: this.activeNeighbor ? { ...this.activeNeighbor } : null,
+      cheatCodesUsed: [...this.cheatCodesUsed],
+      spaceUnlocked: this.spaceUnlocked,
       weapon: { ...this.weapon },
       pickaxe: { ...this.pickaxe },
       armor: { ...this.armor },
@@ -5708,6 +6926,18 @@ export class GameEngine {
     } else {
       this.activeNeighbor = null;
     }
+    if (Array.isArray(parsed.cheatCodesUsed)) {
+      this.cheatCodesUsed = Array.from(
+        new Set(
+          parsed.cheatCodesUsed
+            .filter((c): c is string => typeof c === 'string' && GAMEPLAY_CHEAT_CODES.has(c.toUpperCase()))
+            .map((c) => c.toUpperCase()),
+        ),
+      );
+    } else {
+      this.cheatCodesUsed = [];
+    }
+    this.spaceUnlocked = Boolean(parsed.spaceUnlocked);
     if (Array.isArray(parsed.gems)) {
       this.gems = parsed.gems
         .filter(

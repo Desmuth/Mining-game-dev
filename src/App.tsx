@@ -7,6 +7,8 @@ import { GameOverModal } from './components/GameOverModal';
 import { GemForgeModal } from './components/GemForgeModal';
 import { NeighborModal } from './components/NeighborModal';
 import { PauseModal } from './components/PauseModal';
+import { PvpArena } from './components/PvpArena';
+import { PvpModal } from './components/PvpModal';
 import { SaveSlotsModal, type SaveSlotsModalMode } from './components/SaveSlotsModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -20,6 +22,18 @@ import {
 import { detectTouchMobileDevice } from './game/device';
 import { GameEngine } from './game/engine';
 import { DEFAULT_FORGE_UPGRADES } from './game/logic';
+import {
+  buildPvpLoadout,
+  canStartPvpMatch,
+  normalizeRoomCode,
+  type PvpLoadout,
+} from './game/pvpLogic';
+import {
+  PvpNetworkClient,
+  type PvpConnectionStatus,
+  type PvpNetRole,
+  type PvpWireMessage,
+} from './game/pvpNet';
 import type {
   CrucibleIngredient,
   ForgedAlloy,
@@ -100,6 +114,47 @@ export default function App() {
   const [backpackTab, setBackpackTab] = useState<'inventory' | 'upgrades'>('inventory');
   const [saveSlotsModalMode, setSaveSlotsModalMode] = useState<SaveSlotsModalMode | null>(null);
 
+  // 1v1 PvP state (serverless PeerJS WebRTC)
+  const [pvpOpen, setPvpOpen] = useState(false);
+  const [pvpInMatch, setPvpInMatch] = useState(false);
+  const [pvpPlayerName, setPvpPlayerName] = useState(() => {
+    try {
+      return localStorage.getItem('hearth_hollow_pvp_name') || 'Blacksmith';
+    } catch {
+      return 'Blacksmith';
+    }
+  });
+  const [pvpRole, setPvpRole] = useState<PvpNetRole | null>(null);
+  const [pvpStatus, setPvpStatus] = useState<PvpConnectionStatus>('idle');
+  const [pvpStatusDetail, setPvpStatusDetail] = useState('');
+  const [pvpRoomCode, setPvpRoomCode] = useState('');
+  const [pvpHostLoadout, setPvpHostLoadout] = useState<PvpLoadout | null>(null);
+  const [pvpGuestLoadout, setPvpGuestLoadout] = useState<PvpLoadout | null>(null);
+  const [pvpNoCheatsOnly, setPvpNoCheatsOnly] = useState(false);
+  const [pvpMatchSanta, setPvpMatchSanta] = useState(false);
+
+  const pvpNetRef = useRef<PvpNetworkClient | null>(null);
+  const myPvpLoadout = buildPvpLoadout(
+    pvpPlayerName,
+    hud.weapon,
+    hud.armor,
+    hud.settings,
+    hud.cheatCodesUsed ?? [],
+  );
+  const myLoadoutRef = useRef<PvpLoadout>(myPvpLoadout);
+  const hostLoadoutRef = useRef<PvpLoadout | null>(pvpHostLoadout);
+  const guestLoadoutRef = useRef<PvpLoadout | null>(pvpGuestLoadout);
+  const noCheatsOnlyRef = useRef<boolean>(pvpNoCheatsOnly);
+  const pvpRoleRef = useRef<PvpNetRole | null>(pvpRole);
+  const santaThemeRef = useRef<boolean>(Boolean(hud.settings.santaTheme));
+
+  myLoadoutRef.current = myPvpLoadout;
+  hostLoadoutRef.current = pvpHostLoadout;
+  guestLoadoutRef.current = pvpGuestLoadout;
+  noCheatsOnlyRef.current = pvpNoCheatsOnly;
+  pvpRoleRef.current = pvpRole;
+  santaThemeRef.current = Boolean(hud.settings.santaTheme);
+
   useEffect(() => {
     const syncDevice = () => setIsTouchDevice(detectTouchMobileDevice());
     syncDevice();
@@ -129,8 +184,196 @@ export default function App() {
     return () => {
       engine.destroy();
       engineRef.current = null;
+      pvpNetRef.current?.cleanup();
+      pvpNetRef.current = null;
     };
   }, []);
+
+  const ensurePvpNet = (): PvpNetworkClient => {
+    if (pvpNetRef.current) return pvpNetRef.current;
+    const client = new PvpNetworkClient({
+      onStatus: (status, detail) => {
+        setPvpStatus(status);
+        setPvpStatusDetail(detail ?? '');
+        if (status === 'waiting' && detail) {
+          setPvpRoomCode(detail);
+        }
+        if (status === 'connected') {
+          if (client.roomCode) setPvpRoomCode(client.roomCode);
+          if (client.role === 'guest') {
+            client.send({ type: 'lobby:hello', loadout: myLoadoutRef.current });
+          } else if (client.role === 'host') {
+            const hl = myLoadoutRef.current;
+            setPvpHostLoadout(hl);
+            client.send({
+              type: 'lobby:state',
+              hostLoadout: hl,
+              guestLoadout: guestLoadoutRef.current,
+              noCheatsOnly: noCheatsOnlyRef.current,
+            });
+          }
+        }
+      },
+      onMessage: (msg: PvpWireMessage) => {
+        if (msg.type === 'lobby:hello') {
+          if (pvpRoleRef.current === 'host') {
+            const hl = myLoadoutRef.current;
+            setPvpHostLoadout(hl);
+            setPvpGuestLoadout(msg.loadout);
+            client.send({
+              type: 'lobby:state',
+              hostLoadout: hl,
+              guestLoadout: msg.loadout,
+              noCheatsOnly: noCheatsOnlyRef.current,
+            });
+          }
+        } else if (msg.type === 'lobby:state') {
+          setPvpHostLoadout(msg.hostLoadout);
+          setPvpGuestLoadout(msg.guestLoadout);
+          setPvpNoCheatsOnly(msg.noCheatsOnly);
+        } else if (msg.type === 'match:start') {
+          setPvpHostLoadout(msg.hostLoadout);
+          setPvpGuestLoadout(msg.guestLoadout);
+          setPvpMatchSanta(msg.santaTheme);
+          setPvpOpen(false);
+          setPvpInMatch(true);
+        } else if (msg.type === 'lobby:return') {
+          setPvpInMatch(false);
+          setPvpOpen(true);
+        } else {
+          // Real-time match messages forwarded straight to mounted PvpArena
+          window.dispatchEvent(new CustomEvent('hh-pvp-msg', { detail: msg }));
+        }
+      },
+      onPeerClose: () => {
+        setPvpGuestLoadout((prev) => (pvpRoleRef.current === 'host' ? null : prev));
+        setPvpInMatch(false);
+        setPvpOpen(true);
+      },
+    });
+    pvpNetRef.current = client;
+    return client;
+  };
+
+  const handleOpenPvp = () => {
+    setPvpHostLoadout(myLoadoutRef.current);
+    setPvpGuestLoadout(null);
+    setPvpRole(null);
+    setPvpStatus('idle');
+    setPvpStatusDetail('');
+    setPvpRoomCode('');
+    setPvpOpen(true);
+  };
+
+  const handleUpdatePvpName = (name: string) => {
+    setPvpPlayerName(name);
+    try {
+      localStorage.setItem('hearth_hollow_pvp_name', name);
+    } catch {
+      // ignore storage errors
+    }
+    const updated = buildPvpLoadout(
+      name,
+      hud.weapon,
+      hud.armor,
+      hud.settings,
+      hud.cheatCodesUsed ?? [],
+    );
+    if (pvpRoleRef.current === 'host') {
+      setPvpHostLoadout(updated);
+      if (pvpNetRef.current?.isConnected()) {
+        pvpNetRef.current.send({
+          type: 'lobby:state',
+          hostLoadout: updated,
+          guestLoadout: guestLoadoutRef.current,
+          noCheatsOnly: noCheatsOnlyRef.current,
+        });
+      }
+    } else if (pvpRoleRef.current === 'guest') {
+      setPvpGuestLoadout(updated);
+      if (pvpNetRef.current?.isConnected()) {
+        pvpNetRef.current.send({ type: 'lobby:hello', loadout: updated });
+      }
+    } else {
+      setPvpHostLoadout(updated);
+    }
+  };
+
+  const handleHostDuel = () => {
+    const net = ensurePvpNet();
+    setPvpRole('host');
+    setPvpHostLoadout(myLoadoutRef.current);
+    setPvpGuestLoadout(null);
+    net.host();
+  };
+
+  const handleJoinDuel = (code: string) => {
+    const net = ensurePvpNet();
+    setPvpRole('guest');
+    setPvpRoomCode(normalizeRoomCode(code));
+    setPvpGuestLoadout(myLoadoutRef.current);
+    net.join(code);
+  };
+
+  const handleToggleNoCheatsOnly = (enabled: boolean) => {
+    setPvpNoCheatsOnly(enabled);
+    if (pvpRoleRef.current === 'host' && pvpNetRef.current?.isConnected()) {
+      pvpNetRef.current.send({
+        type: 'lobby:state',
+        hostLoadout: myLoadoutRef.current,
+        guestLoadout: guestLoadoutRef.current,
+        noCheatsOnly: enabled,
+      });
+    }
+  };
+
+  const handleStartPvpMatch = () => {
+    if (pvpRoleRef.current !== 'host') return;
+    const hl = myLoadoutRef.current;
+    const gl = guestLoadoutRef.current;
+    const gate = canStartPvpMatch(hl, gl, noCheatsOnlyRef.current);
+    if (!gate.ok || !gl) return;
+    const santa = santaThemeRef.current;
+    setPvpHostLoadout(hl);
+    setPvpGuestLoadout(gl);
+    setPvpMatchSanta(santa);
+    setPvpOpen(false);
+    setPvpInMatch(true);
+    pvpNetRef.current?.send({
+      type: 'match:start',
+      hostLoadout: hl,
+      guestLoadout: gl,
+      santaTheme: santa,
+    });
+  };
+
+  const handleLeavePvpRoom = () => {
+    pvpNetRef.current?.cleanup();
+    pvpNetRef.current = null;
+    setPvpRole(null);
+    setPvpStatus('idle');
+    setPvpStatusDetail('');
+    setPvpRoomCode('');
+    setPvpHostLoadout(myLoadoutRef.current);
+    setPvpGuestLoadout(null);
+    setPvpInMatch(false);
+  };
+
+  const handleClosePvp = () => {
+    handleLeavePvpRoom();
+    setPvpOpen(false);
+  };
+
+  const handlePvpBackToLobby = () => {
+    pvpNetRef.current?.send({ type: 'lobby:return' });
+    setPvpInMatch(false);
+    setPvpOpen(true);
+  };
+
+  const handlePvpExit = () => {
+    handleLeavePvpRoom();
+    setPvpOpen(false);
+  };
 
   const handleContinue = () => {
     engineRef.current?.startGame(false);
@@ -431,7 +674,7 @@ export default function App() {
         className="block w-full h-full pixel-canvas outline-none cursor-crosshair touch-none"
       />
 
-      {hud.phase === 'title' && (
+      {hud.phase === 'title' && !pvpInMatch && (
         <TitleScreen
           hasSavedProgress={hasSave}
           maxDepthReached={hud.stats.maxDepthReached}
@@ -439,6 +682,7 @@ export default function App() {
           isTouchDevice={isTouchDevice}
           onContinue={handleContinue}
           onNewGame={handleNewGame}
+          onOpenPvp={handleOpenPvp}
           onOpenSaveSlots={() => setSaveSlotsModalMode('manage')}
           onOpenSettings={handleOpenSettings}
         />
@@ -593,6 +837,43 @@ export default function App() {
           onRenameSlot={handleRenameSaveSlot}
           onDeleteSlot={handleDeleteSaveSlot}
           onClose={() => setSaveSlotsModalMode(null)}
+        />
+      )}
+
+      {pvpOpen && !pvpInMatch && (
+        <PvpModal
+          myLoadout={myPvpLoadout}
+          role={pvpRole}
+          status={pvpStatus}
+          statusDetail={pvpStatusDetail}
+          roomCode={pvpRoomCode}
+          hostLoadout={pvpHostLoadout}
+          guestLoadout={pvpGuestLoadout}
+          noCheatsOnly={pvpNoCheatsOnly}
+          onUpdatePlayerName={handleUpdatePvpName}
+          onHostDuel={handleHostDuel}
+          onJoinDuel={handleJoinDuel}
+          onToggleNoCheatsOnly={handleToggleNoCheatsOnly}
+          onStartMatch={handleStartPvpMatch}
+          onLeaveRoom={handleLeavePvpRoom}
+          onClose={handleClosePvp}
+        />
+      )}
+
+      {pvpInMatch && pvpRole && pvpHostLoadout && pvpGuestLoadout && pvpNetRef.current && (
+        <PvpArena
+          role={pvpRole}
+          hostLoadout={pvpHostLoadout}
+          guestLoadout={pvpGuestLoadout}
+          santaTheme={pvpMatchSanta}
+          isTouchDevice={isTouchDevice}
+          muted={hud.muted}
+          screenShake={hud.settings.screenShake}
+          net={pvpNetRef.current}
+          roomCode={pvpRoomCode}
+          onToggleMute={handleToggleMute}
+          onBackToLobby={handlePvpBackToLobby}
+          onExit={handlePvpExit}
         />
       )}
     </main>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { FolderOpen, Settings } from 'lucide-react';
+import { FolderOpen, Settings, Swords } from 'lucide-react';
 import { ForgeCrestSvg } from './PixelIcons';
 import { MAX_SAVE_SLOTS } from '../game/logic';
 
@@ -10,6 +10,7 @@ interface TitleScreenProps {
   isTouchDevice?: boolean;
   onContinue: () => void;
   onNewGame: () => void;
+  onOpenPvp: () => void;
   onOpenSaveSlots: () => void;
   onOpenSettings: () => void;
 }
@@ -21,6 +22,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   isTouchDevice = false,
   onContinue,
   onNewGame,
+  onOpenPvp,
   onOpenSaveSlots,
   onOpenSettings,
 }) => {
@@ -80,6 +82,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 Start Game
               </button>
             )}
+            <button
+              type="button"
+              data-testid="title-pvp-btn"
+              onClick={onOpenPvp}
+              className="px-4 py-3 font-pixel text-xs bg-[#451a1a]/92 hover:bg-[#5c2222] text-[#fca5a5] border-2 border-[#ef4444]/75 shadow-lg transition-colors cursor-pointer flex items-center gap-2 whitespace-nowrap"
+            >
+              <Swords className="w-4 h-4" />
+              <span>1v1 Battle</span>
+            </button>
             <button
               type="button"
               data-testid="title-save-slots-btn"

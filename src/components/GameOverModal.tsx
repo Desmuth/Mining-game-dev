@@ -20,14 +20,31 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
       aria-labelledby="gameover-heading"
     >
       <div className="hearth-panel w-full max-w-md p-6 text-center">
-        <h2 id="gameover-heading" className="font-pixel text-2xl text-[#f87171] mb-2">
-          Overwhelmed in Depth {hud.depth}
+        <h2
+          id="gameover-heading"
+          className={`font-pixel text-2xl mb-2 ${
+            hud.lastDeathWasSpace ? 'text-[#67e8f9]' : 'text-[#f87171]'
+          }`}
+        >
+          {hud.lastDeathWasSpace ? 'Lost in the Vacuum of Space' : `Overwhelmed in Depth ${hud.depth}`}
         </h2>
         <p className="text-xs text-[#c7bdb3] mb-5 leading-relaxed">
-          You dragged yourself back up to your garden hearth.{' '}
-          {hud.lastDeathLostOres > 0
-            ? `${hud.lastDeathLostOres} unbanked ore${hud.lastDeathLostOres === 1 ? ' was' : 's were'} lost in the collapse, while your forged gear and remaining haul stayed safe.`
-            : 'Your forged gear and banked chest ores remain intact.'}
+          {hud.lastDeathWasSpace ? (
+            <>
+              Without pressurized oxygen, deep space claimed you in seconds.{' '}
+              <span className="text-[#67e8f9] font-semibold">
+                Space Armor is now unlocked at your Anvil!
+              </span>{' '}
+              Forge a Spacesuit before entering the chimney portal again.
+            </>
+          ) : (
+            <>
+              You dragged yourself back up to your garden hearth.{' '}
+              {hud.lastDeathLostOres > 0
+                ? `${hud.lastDeathLostOres} unbanked ore${hud.lastDeathLostOres === 1 ? ' was' : 's were'} lost in the collapse, while your forged gear and remaining haul stayed safe.`
+                : 'Your forged gear and banked chest ores remain intact.'}
+            </>
+          )}
         </p>
 
         <div className="grid grid-cols-3 gap-2 mb-6">

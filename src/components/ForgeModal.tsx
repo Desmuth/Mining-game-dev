@@ -69,6 +69,7 @@ const TEMPLATE_META: Array<{
   key: string;
   category: GearCategory;
   weaponType?: WeaponType;
+  isSpaceArmor?: boolean;
   label: string;
   subtitle: string;
 }> = [
@@ -78,6 +79,7 @@ const TEMPLATE_META: Array<{
   { key: 'dagger', category: 'weapon', weaponType: 'dagger', label: 'Dagger', subtitle: '1.0× · Short/Fast · Throw' },
   { key: 'pickaxe', category: 'pickaxe', label: 'Pickaxe', subtitle: 'Mining power & ore tier' },
   { key: 'armor', category: 'armor', label: 'Armor', subtitle: 'HP, DR% & lantern glow' },
+  { key: 'space_armor', category: 'armor', isSpaceArmor: true, label: 'Space Armor', subtitle: 'HP, DR% + O₂ Oxygen Tank' },
 ];
 
 export const ForgeModal: React.FC<ForgeModalProps> = ({
@@ -96,6 +98,7 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
   const [stage, setStage] = useState<ForgeStage>('setup');
   const [template, setTemplate] = useState<GearCategory>('weapon');
   const [weaponType, setWeaponType] = useState<WeaponType>('sword');
+  const [isSpaceArmor, setIsSpaceArmor] = useState(false);
   const [selectedIngredients, setSelectedIngredients] = useState<CrucibleIngredient[]>([]);
   const [heatLevel, setHeatLevel] = useState(FORGE_HEAT_START);
   const [heatTimeLeft, setHeatTimeLeft] = useState(FORGE_HEAT_DURATION_SEC);
@@ -177,8 +180,8 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
 
   const basePreview = useMemo(() => {
     if (selectedIngredients.length === 0) return null;
-    return computeForgedItem(template, selectedIngredients, 0, hud.alloys, weaponType);
-  }, [template, weaponType, selectedIngredients, hud.alloys]);
+    return computeForgedItem(template, selectedIngredients, 0, hud.alloys, weaponType, isSpaceArmor);
+  }, [template, weaponType, isSpaceArmor, selectedIngredients, hud.alloys]);
 
   const runningQuality = useMemo(
     () =>
@@ -349,6 +352,7 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
           FORGE_MAX_QUALITY_POINTS,
           forgingAlloysRef.current,
           weaponType,
+          isSpaceArmor,
         );
         onOrbitLost?.(lostBlueprint);
         setStage('quench_lost');
@@ -362,6 +366,7 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
         totalPts,
         forgingAlloysRef.current,
         weaponType,
+        isSpaceArmor,
       );
       onCompleteForge(created);
       setForgedItem(created);
@@ -369,7 +374,7 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
       setStoredResult(false);
       setStage('result');
     },
-    [template, weaponType, selectedIngredients, onCompleteForge, onOrbitLost],
+    [template, weaponType, isSpaceArmor, selectedIngredients, onCompleteForge, onOrbitLost],
   );
 
   // Allow Space/Enter to pump or strike during active stages, and Esc to close safely
@@ -511,7 +516,8 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
       }`;
     }
     const drPct = Math.round((item.damageReduction ?? 0) * 100);
-    return `${item.maxHp} Max HP · ${drPct}% DR · ${item.lightRadius} Light`;
+    const oxPart = item.isSpaceArmor && item.maxOxygen ? ` · ${item.maxOxygen}s O₂` : '';
+    return `${item.maxHp} Max HP · ${drPct}% DR · ${item.lightRadius} Light${oxPart}`;
   };
 
   const canStart =
@@ -645,10 +651,11 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
                 1. Choose Template
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {TEMPLATE_META.map((t) => {
+                {TEMPLATE_META.filter((t) => !t.isSpaceArmor || hud.spaceUnlocked).map((t) => {
                   const active =
                     template === t.category &&
-                    (t.category !== 'weapon' || weaponType === t.weaponType);
+                    (t.category !== 'weapon' || weaponType === t.weaponType) &&
+                    Boolean(t.isSpaceArmor) === (t.category === 'armor' && isSpaceArmor);
                   const eq =
                     t.category === 'weapon'
                       ? hud.weapon
@@ -663,15 +670,26 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
                       onClick={() => {
                         setTemplate(t.category);
                         if (t.weaponType) setWeaponType(t.weaponType);
+                        setIsSpaceArmor(Boolean(t.isSpaceArmor));
                       }}
                       className={`text-left p-2.5 border-2 transition-colors cursor-pointer ${
                         active
-                          ? 'bg-[#2a2029] border-[#f59e0b]'
-                          : 'hearth-slot hover:border-[#8c735f]'
+                          ? t.isSpaceArmor
+                            ? 'bg-[#082f49] border-[#67e8f9]'
+                            : 'bg-[#2a2029] border-[#f59e0b]'
+                          : t.isSpaceArmor
+                            ? 'bg-[#082032] border-[#0284c7]/70 hover:border-[#67e8f9]'
+                            : 'hearth-slot hover:border-[#8c735f]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-pixel text-xs sm:text-sm text-[#fef3c7]">{t.label}</span>
+                        <span
+                          className={`font-pixel text-xs sm:text-sm ${
+                            t.isSpaceArmor ? 'text-[#67e8f9]' : 'text-[#fef3c7]'
+                          }`}
+                        >
+                          {t.label}
+                        </span>
                         {t.category === 'weapon' && t.weaponType ? (
                           <WeaponIcon
                             weaponType={t.weaponType}
@@ -682,7 +700,11 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
                         ) : t.category === 'pickaxe' ? (
                           <PickaxeIcon color={eq.color} accent={eq.accentColor} className="w-4 h-4 shrink-0" />
                         ) : (
-                          <ArmorIcon color={eq.color} accent={eq.accentColor} className="w-4 h-4 shrink-0" />
+                          <ArmorIcon
+                            color={t.isSpaceArmor ? '#67e8f9' : eq.color}
+                            accent={t.isSpaceArmor ? '#e0f2fe' : eq.accentColor}
+                            className="w-4 h-4 shrink-0"
+                          />
                         )}
                       </div>
                       <div className="text-[10px] text-[#b9afa5] mt-1 truncate">{t.subtitle}</div>

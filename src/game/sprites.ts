@@ -733,6 +733,142 @@ export function getEnemySprite(kind: EnemyKind, frame: 0 | 1): HTMLCanvasElement
           S: '#fef08a',
         });
       }
+      case 'void_jelly': {
+        const tent = frame === 0 ? '..oP..oC..oC..oP.' : '.oP..oC..oC..oP..';
+        return makePixelCanvas(
+          [
+            '.....oooooo.....',
+            '...ooPPPPPPoo...',
+            '..oPPLLLLLLPPo..',
+            '.oPPLHLLLLHLPoo.',
+            '.oPPoPLLLPPoPPo.',
+            '.oPPoCPPCCPoPPo.',
+            '.oPPPPPPPPPPPPo.',
+            '..ooCCoPPoCCoo..',
+            tent,
+            '..oC..oP..oP..oC',
+            '...o...o..o...o.',
+            '................',
+          ],
+          {
+            o: '#0b0618',
+            P: '#7c3aed',
+            L: '#a78bfa',
+            H: '#ede9fe',
+            C: '#22d3ee',
+          },
+        );
+      }
+      case 'star_drifter': {
+        const wing = frame === 0 ? 'oCCooBBooBBooCCo' : '.oCCoBBooBBoCCo.';
+        return makePixelCanvas(
+          [
+            '.......oo.......',
+            '......oYYo......',
+            '.....oYHHYo.....',
+            '....oBBYYBBo....',
+            '...oBBeeeeBBo...',
+            wing,
+            '..oBBCCCCCCBBo..',
+            '...oBBBBBBBBo...',
+            '....oP.oo.Po....',
+            '...oP......Po...',
+            '................',
+          ],
+          {
+            o: '#0a0f1f',
+            B: '#1d4ed8',
+            C: '#67e8f9',
+            Y: '#fde047',
+            H: '#fef9c3',
+            e: '#f43f5e',
+            P: '#a855f7',
+          },
+        );
+      }
+      case 'plasma_beetle': {
+        const leg = frame === 0 ? '.oG..oGGGGGGoo.oG.' : '..oG.oGGGGGGoo.oG.';
+        return makePixelCanvas(
+          [
+            '....oo....oo......',
+            '...oGGooooGGo.....',
+            '..oGLLGGGGLLGo....',
+            '.oGLLLLLLLLLLGo...',
+            '.oGLeeLLLLeeLGo...',
+            '.oGGGGLLLLGGGGo...',
+            '..oGDDLLLLDDGo....',
+            '...oDDDDDDDDoo....',
+            leg,
+            '....o..o..o..o....',
+          ],
+          {
+            o: '#052e16',
+            G: '#10b981',
+            L: '#6ee7b7',
+            D: '#065f46',
+            e: '#fef08a',
+          },
+        );
+      }
+      case 'comet_drone': {
+        const jet = frame === 0 ? 'oOO..oSSSSo..OOo' : '.oY..oSSSSo..Yo.';
+        return makePixelCanvas(
+          [
+            '.....oooooo.....',
+            '...ooSSSSSSoo...',
+            '..oSSCCSSCCSSo..',
+            '.oSSCCeeeeCCSSo.',
+            '.oSSSSeeeeSSSSo.',
+            '..oSSDDDDDDSSo..',
+            '...ooDDDDDDoo...',
+            jet,
+            '......oOOo......',
+            '.......oo.......',
+          ],
+          {
+            o: '#0c0a09',
+            S: '#cbd5e1',
+            D: '#475569',
+            C: '#38bdf8',
+            e: '#f97316',
+            O: '#fb923c',
+            Y: '#fde047',
+          },
+        );
+      }
+      case 'nebula_warden': {
+        const aura = frame === 0 ? 'oC..oPPGGGGPPo..Co..' : '.oC.oPPGGGGPPo.Co...';
+        return makePixelCanvas(
+          [
+            '....oo..oooo..oo....',
+            '...oCCooCCCCooCCo...',
+            '..oCCPPPPPPPPPPCCo..',
+            '.oCCPPGGGGGGGGPPCCo.',
+            '.oCPPGGYYYYYYGGPPCo.',
+            'oCCPPGYeeYYeeYGPPCCo',
+            'oCCPPGGGGGGGGGGPPCCo',
+            '.oCPPPoCCPPCCoPPPCo.',
+            '.oCPPPoHHPPPHoPPPCo.',
+            '..oCPPPPPPPPPPPPCCo.',
+            '...oCPPDMMMMDDPPCo..',
+            aura,
+            '..oPP..oPPPPo..PPo..',
+            '.oCC...oCCCCo...CCo.',
+            '........o..o........',
+          ],
+          {
+            o: '#090414',
+            C: '#22d3ee',
+            P: '#7e22ce',
+            D: '#3b0764',
+            M: '#e879f9',
+            G: '#0ea5e9',
+            Y: '#fde047',
+            H: '#f8fafc',
+            e: '#f43f5e',
+          },
+        );
+      }
     }
   });
 }

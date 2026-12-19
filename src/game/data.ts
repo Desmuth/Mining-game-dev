@@ -20,7 +20,13 @@ export const LEVELS_PER_REGION = 5;
 
 export const MAX_GEM_LEVEL = 5;
 
-export const GEM_ORDER: GemType[] = ['ruby', 'sapphire', 'emerald', 'topaz', 'onyx'];
+export const GEM_ORDER: GemType[] = ['ruby', 'sapphire', 'emerald', 'topaz', 'onyx', 'amethyst'];
+
+/** Gems that can drop inside the normal underground cave (Onyx & Amethyst are Space-only). */
+export const CAVE_GEM_ORDER: GemType[] = ['ruby', 'sapphire', 'emerald', 'topaz'];
+
+/** Gems available in Space asteroids, bosses, and Alien Spaceships. */
+export const SPACE_GEM_ORDER: GemType[] = ['ruby', 'sapphire', 'emerald', 'topaz', 'onyx', 'amethyst'];
 
 export const GEMS: Record<GemType, GemDef> = {
   ruby: {
@@ -88,6 +94,19 @@ export const GEMS: Record<GemType, GemDef> = {
     effectText: 'Gravity pulse reflects shots & pulls foes into a cluster',
     evolvedEffectText: 'Pulls foes into a tight cluster, then implodes them everywhere',
   },
+  amethyst: {
+    id: 'amethyst',
+    name: 'Amethyst',
+    evolvedName: 'Beta Amethyst',
+    element: 'orbit',
+    elementLabel: 'Orbit',
+    color: '#a855f7',
+    highlight: '#e9d5ff',
+    evolvedColor: '#f472b6',
+    evolvedHighlight: '#fef08a',
+    effectText: 'Space-only: Kills add orbiting scrap (3 hits -> shrapnel burst)',
+    evolvedEffectText: 'Kills add 2 orbiting stars that explode into homing glowing shrapnel',
+  },
 };
 
 export const RARITY_ORDER: OreRarity[] = [
@@ -97,6 +116,7 @@ export const RARITY_ORDER: OreRarity[] = [
   'epic',
   'legendary',
   'mythical',
+  'celestial',
 ];
 
 export const RARITY_META: Record<
@@ -110,6 +130,7 @@ export const RARITY_META: Record<
   epic: { label: 'Epic', color: '#c084fc', bg: '#27173a', rank: 4 },
   legendary: { label: 'Legendary', color: '#fbbf24', bg: '#332209', rank: 5 },
   mythical: { label: 'Mythical', color: '#fb7185', bg: '#38121e', rank: 6 },
+  celestial: { label: 'Celestial', color: '#67e8f9', bg: '#082f49', rank: 7 },
 };
 
 export const ORE_ORDER: OreId[] = [
@@ -139,7 +160,25 @@ export const ORE_ORDER: OreId[] = [
   'starcore',
   'astralite',
   'voidium',
+  // Space Variants
+  'stellar_iron',
+  'lunar_silver',
+  'solar_gold',
+  'nebula_mythril',
+  // Space Exclusive (beyond Mythical)
+  'celestium',
+  'quasarite',
+  'eternium',
 ];
+
+export const SPACE_VARIANT_MAP: Partial<Record<OreId, OreId>> = {
+  iron: 'stellar_iron',
+  silver: 'lunar_silver',
+  gold: 'solar_gold',
+  mythril: 'nebula_mythril',
+};
+
+export const SPACE_EXCLUSIVE_ORES: OreId[] = ['celestium', 'quasarite', 'eternium'];
 
 export const FORGEABLE_ORE_ORDER: OreId[] = ORE_ORDER.filter((id) => id !== 'coal');
 
@@ -164,6 +203,13 @@ export const EMPTY_INVENTORY = (): OreInventory => ({
   starcore: 0,
   astralite: 0,
   voidium: 0,
+  stellar_iron: 0,
+  lunar_silver: 0,
+  solar_gold: 0,
+  nebula_mythril: 0,
+  celestium: 0,
+  quasarite: 0,
+  eternium: 0,
 });
 
 export const ORES: Record<OreId, OreDef> = {
@@ -521,6 +567,129 @@ export const ORES: Record<OreId, OreDef> = {
     forgePower: 46,
     forgeTier: 7,
   },
+
+  // SPACE VARIANTS (dropped from asteroids in infinite space)
+  stellar_iron: {
+    id: 'stellar_iron',
+    name: 'Stellar Iron',
+    shortName: 'S-Iron',
+    rarity: 'rare',
+    color: '#67e8f9',
+    highlight: '#ecfeff',
+    rockTint: '#1e3a5f',
+    minDepth: 999,
+    maxDepth: 999,
+    tierRequired: 4,
+    maxHp: 110,
+    dropMin: 1,
+    dropMax: 3,
+    forgePower: 22,
+    forgeTier: 5,
+  },
+  lunar_silver: {
+    id: 'lunar_silver',
+    name: 'Lunar Silver',
+    shortName: 'L-Silv',
+    rarity: 'epic',
+    color: '#a5b4fc',
+    highlight: '#eef2ff',
+    rockTint: '#312e81',
+    minDepth: 999,
+    maxDepth: 999,
+    tierRequired: 4,
+    maxHp: 145,
+    dropMin: 1,
+    dropMax: 2,
+    forgePower: 30,
+    forgeTier: 6,
+  },
+  solar_gold: {
+    id: 'solar_gold',
+    name: 'Solar Gold',
+    shortName: 'S-Gold',
+    rarity: 'legendary',
+    color: '#fde047',
+    highlight: '#fefce8',
+    rockTint: '#713f12',
+    minDepth: 999,
+    maxDepth: 999,
+    tierRequired: 5,
+    maxHp: 190,
+    dropMin: 1,
+    dropMax: 2,
+    forgePower: 40,
+    forgeTier: 7,
+  },
+  nebula_mythril: {
+    id: 'nebula_mythril',
+    name: 'Nebula Mythril',
+    shortName: 'N-Myth',
+    rarity: 'mythical',
+    color: '#38bdf8',
+    highlight: '#e0f2fe',
+    rockTint: '#1e1b4b',
+    minDepth: 999,
+    maxDepth: 999,
+    tierRequired: 6,
+    maxHp: 245,
+    dropMin: 1,
+    dropMax: 2,
+    forgePower: 50,
+    forgeTier: 7,
+  },
+
+  // SPACE EXCLUSIVE (Stronger than Mythicals!)
+  celestium: {
+    id: 'celestium',
+    name: 'Celestium',
+    shortName: 'Celest',
+    rarity: 'celestial',
+    color: '#22d3ee',
+    highlight: '#cffafe',
+    rockTint: '#083344',
+    minDepth: 999,
+    maxDepth: 999,
+    tierRequired: 6,
+    maxHp: 290,
+    dropMin: 1,
+    dropMax: 2,
+    forgePower: 58,
+    forgeTier: 8,
+  },
+  quasarite: {
+    id: 'quasarite',
+    name: 'Quasarite',
+    shortName: 'Quasar',
+    rarity: 'celestial',
+    color: '#f472b6',
+    highlight: '#fdf2f8',
+    rockTint: '#4a044e',
+    minDepth: 999,
+    maxDepth: 999,
+    tierRequired: 6,
+    maxHp: 325,
+    dropMin: 1,
+    dropMax: 2,
+    forgePower: 65,
+    forgeTier: 8,
+  },
+  eternium: {
+    id: 'eternium',
+    name: 'Eternium',
+    shortName: 'Etern',
+    rarity: 'celestial',
+    color: '#fef08a',
+    highlight: '#ffffff',
+    rockTint: '#172554',
+    minDepth: 999,
+    maxDepth: 999,
+    tierRequired: 6,
+    maxHp: 365,
+    dropMin: 1,
+    dropMax: 1,
+    forgePower: 74,
+    forgeTier: 9,
+  },
 };
 
 export const STARTER_WEAPON: ForgedGearItem = {
@@ -861,6 +1030,57 @@ export const ENEMY_CONFIGS: Record<EnemyKind, EnemyArchetypeConfig> = {
     speed: 102,
     drops: ['starcore', 'astralite', 'voidium', 'solarite'],
   },
+  // Space Aliens & Space Boss
+  void_jelly: {
+    kind: 'void_jelly',
+    name: 'Void Jelly',
+    policy: 'orbiter',
+    radius: 13,
+    maxHp: 210,
+    damage: 28,
+    speed: 118,
+    drops: ['lunar_silver', 'stellar_iron', 'voidium', 'starcore'],
+  },
+  star_drifter: {
+    kind: 'star_drifter',
+    name: 'Star Drifter',
+    policy: 'hop_chaser',
+    radius: 13,
+    maxHp: 260,
+    damage: 32,
+    speed: 104,
+    drops: ['stellar_iron', 'solar_gold', 'astralite', 'celestium'],
+  },
+  plasma_beetle: {
+    kind: 'plasma_beetle',
+    name: 'Plasma Skitterer',
+    policy: 'charger',
+    radius: 15,
+    maxHp: 340,
+    damage: 38,
+    speed: 112,
+    drops: ['solar_gold', 'nebula_mythril', 'celestium', 'quasarite'],
+  },
+  comet_drone: {
+    kind: 'comet_drone',
+    name: 'Comet Drone',
+    policy: 'ranged_kiter',
+    radius: 14,
+    maxHp: 295,
+    damage: 36,
+    speed: 108,
+    drops: ['nebula_mythril', 'celestium', 'quasarite', 'starcore'],
+  },
+  nebula_warden: {
+    kind: 'nebula_warden',
+    name: 'Nebula Warden',
+    policy: 'ranged_kiter',
+    radius: 24,
+    maxHp: 3600,
+    damage: 58,
+    speed: 98,
+    drops: ['celestium', 'quasarite', 'eternium', 'nebula_mythril'],
+  },
 };
 
 export const BOSS_DEPTH_INTERVAL = 5;
@@ -881,6 +1101,7 @@ export const BOSS_TITLES: Partial<Record<EnemyKind, string>> = {
   disco_skeleton: 'Ruler of the Under-Groove',
   knit_mech: '500lbs of Tactical Yarn',
   cosmic_duck: 'Supreme Quack of the Abyss',
+  nebula_warden: 'Sovereign of the Asteroid Drift',
 };
 
 export function getBossKindForDepth(depth: number): EnemyKind | null {

@@ -1,5 +1,6 @@
 import {
   BOSS_TITLES,
+  CAVE_GEM_ORDER,
   EMPTY_INVENTORY,
   ENEMY_CONFIGS,
   GEMS,
@@ -1458,12 +1459,40 @@ export function redeemSecretCode(
   };
 }
 
+export const RARITY_OXYGEN_BONUS: Record<string, number> = {
+  common: 0,
+  uncommon: 6,
+  rare: 14,
+  epic: 24,
+  legendary: 38,
+  mythical: 58,
+  celestial: 85,
+};
+
+export function computeSpaceArmorOxygen(
+  rarity: string,
+  quality: number,
+  powerScore: number,
+  isCosmic = false,
+  isCelestial = false,
+): number {
+  const base = 18;
+  const rarityBonus = RARITY_OXYGEN_BONUS[rarity] ?? 0;
+  const qualityBonus = Math.round((Math.max(0, Math.min(100, quality)) / 100) * 28);
+  const powerBonus = Math.round(Math.max(0, powerScore - 10) * 0.42);
+  let total = base + rarityBonus + qualityBonus + powerBonus;
+  if (isCelestial) total = Math.round(total * 1.5);
+  else if (isCosmic) total = Math.round(total * COSMIC_STAT_MULT);
+  return Math.max(15, total);
+}
+
 export function computeForgedItem(
   category: GearCategory,
   selectedInputs: Array<OreId | CrucibleIngredient>,
   qualityPoints: number,
   alloysLookup: ForgedAlloy[] = [],
   weaponType: WeaponType = 'sword',
+  isSpaceArmor = false,
 ): ForgedGearItem {
   const normalized: CrucibleIngredient[] =
     selectedInputs.length > 0
@@ -1527,8 +1556,15 @@ export function computeForgedItem(
   const qualityMult = Math.max(0.72, 1 + qualityPoints * 0.0042);
 
   const wtCfg = WEAPON_TYPE_STATS[weaponType];
+  const spaceArmorActive = category === 'armor' && isSpaceArmor;
   const templateNoun =
-    category === 'weapon' ? wtCfg.noun : category === 'pickaxe' ? 'Pickaxe' : 'Mail';
+    category === 'weapon'
+      ? wtCfg.noun
+      : category === 'pickaxe'
+        ? 'Pickaxe'
+        : spaceArmorActive
+          ? 'Spacesuit'
+          : 'Mail';
   const name =
     qualityPoints < 0
       ? pickRidiculousBotchedName(category, domLabel, qualityPoints, normalized.length)
@@ -1574,10 +1610,27 @@ export function computeForgedItem(
     Math.round(45 + maxUnlockTier * 14 + slotUnits * 4 + Math.max(0, qualityPoints) * 0.45),
   );
 
+  let highestRarity: string = 'common';
+  let highestRank = -1;
+  for (const ing of normalized) {
+    if (ing.kind === 'ore') {
+      const r = ORES[ing.oreId]?.rarity ?? 'common';
+      const rank = RARITY_META[r]?.rank ?? 0;
+      if (rank > highestRank) {
+        highestRank = rank;
+        highestRarity = r;
+      }
+    }
+  }
+  const maxOxygen = spaceArmorActive
+    ? computeSpaceArmorOxygen(highestRarity, qualityPoints, totalPower)
+    : 0;
+
   return {
     id: `gear_${Date.now()}_${Math.floor(Math.random() * 100000)}`,
     category,
     ...(category === 'weapon' ? { weaponType } : {}),
+    ...(spaceArmorActive ? { isSpaceArmor: true, maxOxygen } : {}),
     name,
     materialName: domLabel,
     qualityLabel,
@@ -1602,8 +1655,8 @@ export function computeForgedItem(
 }
 
 export function makeCosmicGear(item: ForgedGearItem): ForgedGearItem {
-  // Guard against double-stacking the +20% Cosmic bonus when COSMIC is redeemed multiple times.
-  if (item.isCosmic) {
+  // Guard against double-stacking or downgrading Celestial (+50%) back to Cosmic (+20%).
+  if (item.isCelestial || item.isCosmic) {
     return { ...item };
   }
 
@@ -1614,8 +1667,14 @@ export function makeCosmicGear(item: ForgedGearItem): ForgedGearItem {
   const wt = getWeaponType(item);
   const wtCfg = WEAPON_TYPE_STATS[wt];
   const templateNoun =
-    item.category === 'weapon' ? wtCfg.noun : item.category === 'pickaxe' ? 'Pickaxe' : 'Mail';
-  const cleanMat = (item.materialName || 'Starsteel').replace(/^Cosmic\s+/i, '').trim() || 'Starsteel';
+    item.category === 'weapon'
+      ? wtCfg.noun
+      : item.category === 'pickaxe'
+        ? 'Pickaxe'
+        : item.isSpaceArmor
+          ? 'Spacesuit'
+          : 'Mail';
+  const cleanMat = (item.materialName || 'Starsteel').replace(/^(?:Cosmic|Celestial)\s+/i, '').trim() || 'Starsteel';
   const cosmicName = `Cosmic ${cleanMat} ${templateNoun}`;
 
   const curMaxDur = getGearMaxDurability(item);
@@ -1669,6 +1728,9 @@ export function makeCosmicGear(item: ForgedGearItem): ForgedGearItem {
       item.category === 'armor'
         ? Math.min(390, Math.round(Math.max(item.lightRadius, item.lightRadius + 20) * COSMIC_STAT_MULT))
         : item.lightRadius,
+    ...(item.isSpaceArmor && item.maxOxygen
+      ? { maxOxygen: Math.round(item.maxOxygen * COSMIC_STAT_MULT) }
+      : {}),
   };
 }
 
@@ -1717,6 +1779,8 @@ export function getOreSellValue(oreId: OreId): number {
       return Math.max(58, Math.round(def.forgePower * 1.55));
     case 'mythical':
       return Math.max(105, Math.round(def.forgePower * 2.5));
+    case 'celestial':
+      return Math.max(210, Math.round(def.forgePower * 3.6));
     default:
       return 3;
   }
@@ -1751,7 +1815,7 @@ export function consumeGearDurability(
 ): { nextItem: ForgedGearItem | null; broke: boolean; remaining: number } {
   const maxDur = getGearMaxDurability(item);
   const curDur = getGearDurability(item);
-  if (unbreakable || item.isCosmic) {
+  if (unbreakable || item.isCosmic || item.isCelestial) {
     return {
       nextItem: item,
       broke: false,
@@ -2784,7 +2848,7 @@ export function generateCaveFloor(depth: number, seed: number): GeneratedCave {
       const loot = buildRockLoot(depthRatio, sparkling);
       const gemChance = sparkling ? SPARKLING_ORE_GEM_CHANCE : getRockGemDropChance(depth);
       const gemDrop: GemType | null =
-        rng() < gemChance ? GEM_ORDER[Math.floor(rng() * GEM_ORDER.length)] : null;
+        rng() < gemChance ? CAVE_GEM_ORDER[Math.floor(rng() * CAVE_GEM_ORDER.length)] : null;
 
       occupied.add(key);
       ores.push({
@@ -3053,7 +3117,7 @@ export function generateNeighborRequest(
   let reward: NeighborReward;
 
   if (rewardRoll < 0.36) {
-    const gemType = GEM_ORDER[Math.floor(rng() * GEM_ORDER.length)];
+    const gemType = CAVE_GEM_ORDER[Math.floor(rng() * CAVE_GEM_ORDER.length)];
     const level =
       weirdBonus >= 1.4
         ? rng() < 0.35

@@ -254,6 +254,7 @@ test('all 6 rarities have at least 3 ores and Coal is marked as furnace fuel', (
     'epic',
     'legendary',
     'mythical',
+    'celestial',
   ]);
 
   assert.equal(ORES.coal.isFuel, true);
@@ -494,13 +495,15 @@ test('secret codes ALLMINE and SMACK apply expected rewards and auto God Hit', (
 });
 
 test('5 elemental gems require 2 same-type same-level gems + Essences to merge up to Lv 5 and fuse onto weapons', () => {
-  assert.deepEqual(GEM_ORDER, ['ruby', 'sapphire', 'emerald', 'topaz', 'onyx']);
+  assert.deepEqual(GEM_ORDER, ['ruby', 'sapphire', 'emerald', 'topaz', 'onyx', 'amethyst']);
   assert.equal(GEMS.ruby.element, 'fire');
   assert.equal(GEMS.sapphire.element, 'ice');
   assert.equal(GEMS.emerald.element, 'poison');
   assert.equal(GEMS.topaz.element, 'lightning');
   assert.equal(GEMS.onyx.element, 'gravity');
   assert.equal(GEMS.onyx.evolvedName, 'Zeta Onyx');
+  assert.equal(GEMS.amethyst.element, 'orbit');
+  assert.equal(GEMS.amethyst.evolvedName, 'Beta Amethyst');
   assert.equal(MAX_GEM_LEVEL, 5);
 
   // Only 1 Lv 1 Ruby -> cannot upgrade even with plenty of Essences

@@ -1,6 +1,6 @@
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
-export type ZoneKind = 'surface' | 'cave';
+export type ZoneKind = 'surface' | 'cave' | 'space' | 'spaceship';
 
 export type OreRarity =
   | 'common'
@@ -8,7 +8,8 @@ export type OreRarity =
   | 'rare'
   | 'epic'
   | 'legendary'
-  | 'mythical';
+  | 'mythical'
+  | 'celestial';
 
 export type OreId =
   | 'coal'
@@ -36,7 +37,16 @@ export type OreId =
   // Mythical
   | 'starcore'
   | 'astralite'
-  | 'voidium';
+  | 'voidium'
+  // Space Variants (from asteroids)
+  | 'stellar_iron'
+  | 'lunar_silver'
+  | 'solar_gold'
+  | 'nebula_mythril'
+  // Space Exclusive (stronger than mythicals)
+  | 'celestium'
+  | 'quasarite'
+  | 'eternium';
 
 export type OreInventory = Record<OreId, number>;
 
@@ -61,9 +71,9 @@ export type GearCategory = 'weapon' | 'pickaxe' | 'armor';
 
 export type WeaponType = 'sword' | 'greataxe' | 'katana' | 'dagger';
 
-export type GemType = 'ruby' | 'sapphire' | 'emerald' | 'topaz' | 'onyx';
+export type GemType = 'ruby' | 'sapphire' | 'emerald' | 'topaz' | 'onyx' | 'amethyst';
 
-export type GemElement = 'fire' | 'ice' | 'poison' | 'lightning' | 'gravity';
+export type GemElement = 'fire' | 'ice' | 'poison' | 'lightning' | 'gravity' | 'orbit';
 
 export interface GemDef {
   id: GemType;
@@ -118,7 +128,9 @@ export interface ForgedGearItem {
   maxDurability?: number;
   isStarter?: boolean;
   isCosmic?: boolean;
+  isCelestial?: boolean;
   isMaster?: boolean;
+  isSpaceArmor?: boolean;
   // Weapon stats
   weaponType?: WeaponType;
   damage: number;
@@ -132,6 +144,7 @@ export interface ForgedGearItem {
   maxHp: number;
   lightRadius: number;
   damageReduction?: number;
+  maxOxygen?: number;
   // Elemental gem fusion (weapons)
   infusedGem?: { type: GemType; level: number; evolved?: boolean } | null;
 }
@@ -217,7 +230,12 @@ export type EnemyKind =
   | 'toaster_overlord'
   | 'disco_skeleton'
   | 'knit_mech'
-  | 'cosmic_duck';
+  | 'cosmic_duck'
+  | 'void_jelly'
+  | 'star_drifter'
+  | 'plasma_beetle'
+  | 'comet_drone'
+  | 'nebula_warden';
 
 export type EnemyPolicy = 'hop_chaser' | 'orbiter' | 'charger' | 'ranged_kiter';
 
@@ -275,7 +293,10 @@ export interface OreNode {
   tierRequired: number;
   drops: OreDropEntry[];
   gemDrop?: GemType | null;
+  gemDropLevel?: number;
   sparkling?: boolean;
+  isAsteroid?: boolean;
+  isSpaceVariant?: boolean;
   hitFlashTimer: number;
   shakeTimer: number;
 }
@@ -370,7 +391,12 @@ export interface InteractionPrompt {
     | 'descend'
     | 'hearth'
     | 'cosmic_drop'
-    | 'neighbor';
+    | 'neighbor'
+    | 'space_portal'
+    | 'return_earth'
+    | 'enter_spaceship'
+    | 'exit_spaceship'
+    | 'spaceship_chest';
   label: string;
   keyHint: string;
 }
@@ -429,5 +455,15 @@ export interface HudSnapshot {
   neighborModalOpen?: boolean;
   activeNeighbor?: NeighborRequest | null;
   saveSlots?: SaveSlotSummary[];
+  cheatCodesUsed?: string[];
+  spaceUnlocked?: boolean;
+  lastDeathWasSpace?: boolean;
+  hasCosmicEquipped?: boolean;
+  oxygen?: number;
+  maxOxygen?: number;
+  spaceshipWave?: number;
+  spaceshipTotalWaves?: number;
+  spaceshipCleared?: boolean;
+  amethystOrbCount?: number;
   stats: RunStats;
 }

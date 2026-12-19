@@ -61,11 +61,16 @@ export const GameHud: React.FC<GameHudProps> = ({
   const weapon = hud.weapon;
   const pickaxe = hud.pickaxe;
 
-  const activeInventory = hud.zone === 'cave' ? hud.satchel : hud.stash;
+  const inField = hud.zone === 'cave' || hud.zone === 'space' || hud.zone === 'spaceship';
+  const inSpace = hud.zone === 'space' || hud.zone === 'spaceship';
+  const activeInventory = inField ? hud.satchel : hud.stash;
   const visibleOres = ORE_ORDER.filter((id) => (activeInventory[id] ?? 0) > 0);
   const alloyCount = hud.zone === 'surface' ? hud.alloys.length : 0;
-  const essenceCount = hud.zone === 'cave' ? hud.satchelEssences : hud.essences;
-  const gemCount = hud.zone === 'cave' ? hud.satchelGems.length : hud.gems.length;
+  const essenceCount = inField ? hud.satchelEssences : hud.essences;
+  const gemCount = inField ? hud.satchelGems.length : hud.gems.length;
+  const oxygenVal = Math.max(0, hud.oxygen ?? 0);
+  const maxOxygenVal = Math.max(0, hud.maxOxygen ?? 0);
+  const oxPct = maxOxygenVal > 0 ? Math.max(0, Math.min(100, (oxygenVal / maxOxygenVal) * 100)) : 0;
   const weaponGem = weapon.infusedGem ? GEMS[weapon.infusedGem.type] : null;
   const weaponElemDmg = weapon.infusedGem ? getGemElementalDamage(weapon.infusedGem) : 0;
   const pickDropBonusPct = Math.round(getPickaxeOreDropRateBonus(pickaxe) * 100);
@@ -98,11 +103,11 @@ export const GameHud: React.FC<GameHudProps> = ({
     >
       <div className="flex items-center gap-3">
         <span className="font-pixel text-[11px] uppercase tracking-widest text-[#d6cec4] whitespace-nowrap">
-          {hud.zone === 'cave' ? 'Satchel' : 'Chest'}
+          {inField ? 'Satchel' : 'Chest'}
         </span>
         {visibleOres.length === 0 && alloyCount === 0 && essenceCount === 0 && gemCount === 0 ? (
           <span className="text-xs text-[#8f857c] whitespace-nowrap">
-            {hud.zone === 'cave' ? 'Mine ore rocks nearby' : 'No ores stored'}
+            {inSpace ? 'Mine floating asteroids' : hud.zone === 'cave' ? 'Mine ore rocks nearby' : 'No ores stored'}
           </span>
         ) : (
           <div className="flex items-center gap-3">
@@ -207,14 +212,24 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="h-6 sm:h-7 w-[1px] bg-[#4d3f39] shrink-0" aria-hidden="true" />
 
             <div className="leading-tight min-w-0">
-              <div className="font-pixel text-[9px] sm:text-[10px] uppercase tracking-wider text-[#f59e0b] whitespace-nowrap">
+              <div
+                className={`font-pixel text-[9px] sm:text-[10px] uppercase tracking-wider whitespace-nowrap ${
+                  inSpace ? 'text-[#67e8f9]' : 'text-[#f59e0b]'
+                }`}
+              >
                 {hud.zone === 'surface'
                   ? 'Surface'
-                  : `D${hud.depth} · Lv ${getLevelInRegion(hud.depth)}/${LEVELS_PER_REGION}`}
+                  : hud.zone === 'space'
+                    ? 'Space'
+                    : hud.zone === 'spaceship'
+                      ? hud.spaceshipCleared
+                        ? 'Ship · Cleared'
+                        : `Wave ${hud.spaceshipWave ?? 1}/${hud.spaceshipTotalWaves ?? 3}`
+                      : `D${hud.depth} · Lv ${getLevelInRegion(hud.depth)}/${LEVELS_PER_REGION}`}
               </div>
               <div className="text-[11px] sm:text-xs font-semibold text-[#f5efe6] truncate max-w-[110px] sm:max-w-none flex items-center gap-1.5">
                 <span className="truncate">{hud.biomeName}</span>
-                {hud.zone === 'cave' && (
+                {(hud.zone === 'cave' || hud.zone === 'spaceship') && (
                   <span
                     data-testid="hud-living-foes"
                     className={`font-mono-num text-[10px] px-1.5 py-0.5 border shrink-0 ${
@@ -226,9 +241,44 @@ export const GameHud: React.FC<GameHudProps> = ({
                     {livingFoes > 0 ? `${livingFoes} Foes` : 'Cleared'}
                   </span>
                 )}
+                {weapon.infusedGem?.type === 'amethyst' && (hud.amethystOrbCount ?? 0) > 0 && (
+                  <span className="font-mono-num text-[10px] px-1.5 py-0.5 border border-[#c084fc]/70 bg-[#2e1065] text-[#f3e8ff] shrink-0">
+                    {weapon.infusedGem.evolved ? '★' : '●'} {hud.amethystOrbCount}
+                  </span>
+                )}
               </div>
             </div>
           </div>
+
+          {inSpace && (
+            <div
+              data-testid="hud-oxygen-bar"
+              className="hearth-panel px-3 py-1.5 flex items-center gap-2.5 pointer-events-auto border-[#0ea5e9]/70"
+            >
+              <span className="font-pixel text-[10px] uppercase tracking-wider text-[#67e8f9]">
+                O₂
+              </span>
+              <div className="w-[120px] sm:w-[170px] h-2.5 bg-[#082032] border border-[#0284c7]/80 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-100 ${
+                    oxygenVal <= 0
+                      ? 'bg-[#ef4444]'
+                      : oxPct < 25
+                        ? 'bg-[#f97316]'
+                        : 'bg-[#22d3ee]'
+                  }`}
+                  style={{ width: `${oxygenVal <= 0 ? 100 : oxPct}%` }}
+                />
+              </div>
+              <span
+                className={`font-mono-num text-xs font-bold whitespace-nowrap ${
+                  oxygenVal <= 0 ? 'text-[#f87171]' : 'text-[#e0f2fe]'
+                }`}
+              >
+                {oxygenVal <= 0 ? 'NO AIR!' : `${Math.ceil(oxygenVal)}s/${Math.round(maxOxygenVal)}s`}
+              </span>
+            </div>
+          )}
 
           {isTouchDevice && oreStrip}
         </div>
@@ -354,7 +404,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       </div>
 
       {/* Boss Health Bar on every 5th cave level */}
-      {hud.zone === 'cave' && hud.activeBoss && (
+      {inField && hud.activeBoss && (
         <div
           data-testid="boss-health-bar"
           className="fixed top-3 left-1/2 -translate-x-1/2 z-20 hearth-panel px-3.5 py-2 w-[min(360px,56vw)] pointer-events-none"
@@ -387,7 +437,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       {hud.toastText && (
         <div
           className={`fixed left-1/2 -translate-x-1/2 z-20 hearth-panel px-4 py-1.5 text-xs font-pixel text-[#fde68a] pixel-text-shadow pointer-events-none whitespace-nowrap ${
-            hud.zone === 'cave' && hud.activeBoss ? 'top-20' : 'top-4'
+            inField && hud.activeBoss ? 'top-20' : 'top-4'
           }`}
         >
           {hud.toastText}
@@ -596,7 +646,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </span>
               </button>
 
-              {hud.zone === 'cave' && (
+              {(hud.zone === 'cave' || hud.zone === 'space' || hud.zone === 'spaceship') && (
                 <button
                   type="button"
                   tabIndex={-1}
@@ -604,10 +654,18 @@ export const GameHud: React.FC<GameHudProps> = ({
                     e.currentTarget.blur();
                     onRopeHome();
                   }}
-                  title="Climb Escape Rope home with all ores [Q]"
+                  title={
+                    hud.zone === 'spaceship'
+                      ? 'Exit spaceship back to Deep Space [Q]'
+                      : 'Return home with all loot [Q]'
+                  }
                   className="hearth-panel px-4 py-3.5 text-xs sm:text-sm font-pixel text-[#bae6fd] hover:border-[#38bdf8] transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  [Q] Rope Home
+                  {hud.zone === 'spaceship'
+                    ? '[Q] Exit Ship'
+                    : hud.zone === 'space'
+                      ? '[Q] Warp Home'
+                      : '[Q] Rope Home'}
                 </button>
               )}
             </div>
