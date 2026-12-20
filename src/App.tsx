@@ -13,6 +13,7 @@ import { SaveSlotsModal, type SaveSlotsModalMode } from './components/SaveSlotsM
 import { SettingsModal } from './components/SettingsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TouchControls } from './components/TouchControls';
+import { TutorialOverlay } from './components/TutorialOverlay';
 import {
   EMPTY_INVENTORY,
   STARTER_ARMOR,
@@ -706,6 +707,17 @@ export default function App() {
           onPause={handlePause}
         />
       )}
+
+      {hud.phase === 'playing' &&
+        hud.tutorialSeen === false &&
+        !hud.forgeOpen &&
+        !hud.furnaceOpen &&
+        !hud.gemModalOpen &&
+        !hud.backpackOpen &&
+        !hud.settingsOpen &&
+        !hud.neighborModalOpen && (
+          <TutorialOverlay onDismiss={() => engineRef.current?.completeTutorial()} />
+        )}
 
       {hud.phase === 'playing' &&
         !hud.forgeOpen &&

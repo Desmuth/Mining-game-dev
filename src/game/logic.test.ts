@@ -127,7 +127,7 @@ import {
 } from './logic';
 import type { ForgedGearItem, SocketGem } from './types';
 
-test('every region spans 5 levels and caves spawn 3-5 rare mixed-ore rocks', () => {
+test('every region spans 5 levels and larger caves spawn 7-16 rare mixed-ore rocks', () => {
   assert.equal(LEVELS_PER_REGION, 5);
   assert.equal(MAX_CAVE_DEPTH, 30);
 
@@ -150,11 +150,11 @@ test('every region spans 5 levels and caves spawn 3-5 rare mixed-ore rocks', () 
     if (depth < MAX_CAVE_DEPTH) {
       assert.equal(tiles[ladderDownY * width + ladderDownX], 3);
     }
-    assert.ok(cave.ores.length >= 3 && cave.ores.length <= 5);
+    assert.ok(cave.ores.length >= 7 && cave.ores.length <= 16, `expected 7-16 rocks, got ${cave.ores.length}`);
     for (const rock of cave.ores) {
       assert.ok(rock.drops.length >= 2, 'each rock should drop a mixture of ores');
     }
-    assert.ok(cave.enemies.length >= 4);
+    assert.ok(cave.enemies.length >= 8, `expected >= 8 enemies, got ${cave.enemies.length}`);
   }
 });
 
@@ -1577,6 +1577,11 @@ test('MASTER, MASTERP (10x drops), CELESTIAL codes, halved Celestial CD, and For
   const mh = redeemSecretCode('MASTER', baseStash, baseSettings, { weapon: w, backpackGear: [] });
   assert.equal(mh.ok, true);
   assert.equal(mh.nextWeapon?.isMaster, true);
+  assert.equal(mh.nextWeapon?.weaponType, 'master');
+  assert.equal(WEAPON_TYPE_STATS.master.swingDuration, WEAPON_TYPE_STATS.dagger.swingDuration);
+  assert.equal(WEAPON_TYPE_STATS.master.cooldown, WEAPON_TYPE_STATS.dagger.cooldown);
+  assert.equal(WEAPON_TYPE_STATS.master.range, WEAPON_TYPE_STATS.greataxe.range);
+  assert.equal(WEAPON_TYPE_STATS.master.arcHalf, WEAPON_TYPE_STATS.greataxe.arcHalf);
   assert.equal(mh.nextWeapon?.range, WEAPON_TYPE_STATS.greataxe.range);
   assert.equal(mh.nextWeapon?.cooldown, WEAPON_TYPE_STATS.dagger.cooldown);
   assert.equal(mh.nextWeapon?.abilityWeaponType, 'katana');
@@ -1608,4 +1613,26 @@ test('MASTER, MASTERP (10x drops), CELESTIAL codes, halved Celestial CD, and For
     getAbilityCooldownForItem(cel.nextWeapon, WEAPON_ABILITY_COOLDOWN),
     WEAPON_ABILITY_COOLDOWN * 0.5,
   );
+});
+
+test('Caves are larger (58x44), contain more monsters & ores, and hide secret dungeon doors', () => {
+  let doorCount = 0;
+  let totalEnemies = 0;
+  let totalOres = 0;
+  const trials = 40;
+  for (let i = 0; i < trials; i++) {
+    const cave = generateCaveFloor(3 + (i % 8), 8000 + i * 97);
+    assert.equal(cave.grid.width, 58);
+    assert.equal(cave.grid.height, 44);
+    totalEnemies += cave.enemies.length;
+    totalOres += cave.ores.length;
+    if (cave.grid.secretDoorX !== undefined && cave.grid.secretDoorY !== undefined) {
+      doorCount += 1;
+      const idx = cave.grid.secretDoorY * cave.grid.width + cave.grid.secretDoorX;
+      assert.equal(cave.grid.tiles[idx], 0, 'secret door must sit on a reachable floor tile');
+    }
+  }
+  assert.ok(doorCount >= 6 && doorCount <= 34, `expected ~45% secret doors, got ${doorCount}/${trials}`);
+  assert.ok(totalEnemies / trials >= 9, `expected larger enemy count per floor, got ${totalEnemies / trials}`);
+  assert.ok(totalOres / trials >= 7, `expected larger ore rock count per floor, got ${totalOres / trials}`);
 });

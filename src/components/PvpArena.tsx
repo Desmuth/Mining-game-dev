@@ -362,7 +362,7 @@ export const PvpArena: React.FC<PvpArenaProps> = ({
       ? 'Dash'
       : myLoadout.weaponType === 'greataxe'
         ? 'Spin'
-        : myLoadout.weaponType === 'katana'
+        : myLoadout.weaponType === 'katana' || myLoadout.weaponType === 'master'
           ? 'Blink'
           : 'Throw';
 

@@ -827,7 +827,7 @@ export function triggerPvpAbility(
     f.spinTimer = 1.65;
     f.spinTickAccum = 0.34;
     pushBurst(state, f.x, f.y, 14, '#fb923c', '#fde047');
-  } else if (wt === 'katana') {
+  } else if (wt === 'katana' || wt === 'master') {
     const startX = f.x;
     const startY = f.y;
     // Face-blink right in front of the opponent!

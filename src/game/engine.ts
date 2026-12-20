@@ -16,6 +16,7 @@ import {
   SURFACE_WIDTH,
   TILE_SIZE,
   getBiomeForDepth,
+  getBossKindForDepth,
   getLevelInRegion,
 } from './data';
 import {
@@ -27,6 +28,7 @@ import {
   SPACESHIP_ROOM_ROWS,
   SPACESHIP_TOTAL_WAVES,
   SPACE_CHUNK_SIZE,
+  SPACE_BOSS_POOL,
   SPACE_ENEMY_POOL,
   addAmethystOrbs,
   computeEquippedPowerLevel,
@@ -91,6 +93,7 @@ import {
   generateNeighborRequest,
   getBossGemDropChance,
   getEnemyAbilityTimings,
+  getEnemyDepthScaling,
   getGearDurability,
   getGearMaxDurability,
   getGemDisplayName,
@@ -133,6 +136,7 @@ import type {
   CaveTileGrid,
   CrucibleIngredient,
   Enemy,
+  EnemyKind,
   ForgeUpgrades,
   ForgedAlloy,
   ForgedGearItem,
@@ -211,6 +215,7 @@ export interface SaveData {
   activeNeighbor?: NeighborRequest | null;
   cheatCodesUsed?: string[];
   spaceUnlocked?: boolean;
+  tutorialSeen?: boolean;
   weapon: ForgedGearItem;
   pickaxe: ForgedGearItem;
   armor: ForgedGearItem;
@@ -285,6 +290,19 @@ export class GameEngine {
   private activeShipKey: string | null = null;
   private spaceshipWave = 0;
   private spaceshipCleared = false;
+  // Secret Cave Dungeon (multi-wave treasure room behind glowing cave doors)
+  private dungeonReturnState: {
+    grid: CaveTileGrid;
+    ores: OreNode[];
+    enemies: Enemy[];
+    depth: number;
+    x: number;
+    y: number;
+  } | null = null;
+  private dungeonWave = 0;
+  private dungeonCleared = false;
+  private clearedSecretDoorDepths = new Set<number>();
+  private tutorialSeen = false;
   private spaceStarSeeds: Array<{ x: number; y: number; s: number; c: string; p: number }> = [];
   private amethystOrbs: AmethystOrb[] = [];
   private amethystShrapnels: AmethystShrapnel[] = [];
@@ -825,6 +843,8 @@ export class GameEngine {
         this.returnHomeSafely();
       } else if (this.zone === 'spaceship') {
         this.exitSpaceship();
+      } else if (this.zone === 'dungeon') {
+        this.exitSecretDungeon();
       }
     } else if (code === 'KeyM') {
       this.toggleMute();
@@ -1429,11 +1449,21 @@ export class GameEngine {
     this.setSoundEnabled(!this.settings.soundEnabled);
   }
 
+  public completeTutorial(): void {
+    if (this.tutorialSeen) return;
+    this.tutorialSeen = true;
+    this.saveToStorage();
+    this.hudDirty = true;
+    this.pushHud(true);
+  }
+
   public triggerRopeHome(): void {
     if (this.phase === 'playing' && (this.zone === 'cave' || this.zone === 'space')) {
       this.returnHomeSafely();
     } else if (this.phase === 'playing' && this.zone === 'spaceship') {
       this.exitSpaceship();
+    } else if (this.phase === 'playing' && this.zone === 'dungeon') {
+      this.exitSecretDungeon();
     }
   }
 
@@ -1849,6 +1879,11 @@ export class GameEngine {
     this.cheatCodesUsed = [];
     this.spaceUnlocked = false;
     this.lastDeathWasSpace = false;
+    this.tutorialSeen = false;
+    this.dungeonReturnState = null;
+    this.dungeonWave = 0;
+    this.dungeonCleared = false;
+    this.clearedSecretDoorDepths.clear();
     this.oxygen = 0;
     this.maxOxygen = 0;
     this.spaceChunkIds.clear();
@@ -1908,6 +1943,10 @@ export class GameEngine {
     this.activeShipKey = null;
     this.spaceshipWave = 0;
     this.spaceshipCleared = false;
+    this.dungeonReturnState = null;
+    this.dungeonWave = 0;
+    this.dungeonCleared = false;
+    this.clearedSecretDoorDepths.clear();
     this.rollTimer = 0;
     this.dashTimer = 0;
     this.spinTimer = 0;
@@ -1928,7 +1967,12 @@ export class GameEngine {
   }
 
   private isCombatZone(): boolean {
-    return this.zone === 'cave' || this.zone === 'space' || this.zone === 'spaceship';
+    return (
+      this.zone === 'cave' ||
+      this.zone === 'space' ||
+      this.zone === 'spaceship' ||
+      this.zone === 'dungeon'
+    );
   }
 
   private initSpaceStars(): void {
@@ -2189,11 +2233,13 @@ export class GameEngine {
     const powerLevel = computeEquippedPowerLevel(this.weapon, this.pickaxe, this.armor);
     const diff = getSpaceDifficultyMult(powerLevel, wave * 0.8);
     for (let i = 0; i < count; i++) {
+      const bossKind =
+        SPACE_BOSS_POOL[Math.floor(Math.random() * SPACE_BOSS_POOL.length)];
       const kind =
         wave === SPACESHIP_TOTAL_WAVES && i === 0
-          ? 'nebula_warden'
+          ? bossKind
           : SPACE_ENEMY_POOL[(i + wave) % SPACE_ENEMY_POOL.length];
-      const isBoss = kind === 'nebula_warden';
+      const isBoss = (SPACE_BOSS_POOL as readonly string[]).includes(kind);
       const cfg = ENEMY_CONFIGS[kind];
       const ex = TILE_SIZE * 3 + ((i + 0.5) / count) * (w - TILE_SIZE * 6);
       const ey = TILE_SIZE * (3 + (i % 2) * 2.2);
@@ -2232,6 +2278,145 @@ export class GameEngine {
     const ret = this.spaceReturnPos;
     this.enterSpace(ret);
     this.showToast('Exited back to Deep Space');
+  }
+
+  private enterSecretDungeon(): void {
+    if (!this.caveGrid) return;
+    this.dungeonReturnState = {
+      grid: this.caveGrid,
+      ores: [...this.ores],
+      enemies: [...this.enemies],
+      depth: this.depth,
+      x: this.px,
+      y: this.py,
+    };
+    this.dungeonCleared = this.clearedSecretDoorDepths.has(this.depth);
+    this.dungeonWave = this.dungeonCleared ? 3 : 1;
+    this.zone = 'dungeon';
+    this.ores = [];
+    this.enemies = [];
+    this.pickups = [];
+    this.projectiles = [];
+    this.lightningArcs = [];
+    this.hazards = [];
+    this.boomerangDaggers = [];
+    this.blinkSlashFx = [];
+    this.rollTimer = 0;
+    this.dashTimer = 0;
+    this.spinTimer = 0;
+
+    const w = 22;
+    const h = 15;
+    const tiles = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        tiles[y * w + x] = x === 0 || y === 0 || x === w - 1 || y === h - 1 ? 1 : 0;
+      }
+    }
+    this.caveGrid = {
+      depth: this.depth,
+      width: w,
+      height: h,
+      tiles,
+      spawnX: Math.floor(w / 2),
+      spawnY: h - 3,
+      ladderDownX: Math.floor(w / 2),
+      ladderDownY: 2,
+    };
+    this.px = (w / 2) * TILE_SIZE;
+    this.py = (h - 2.8) * TILE_SIZE;
+    this.pvx = 0;
+    this.pvy = 0;
+    this.camX = this.px;
+    this.camY = this.py;
+    this.clampCameraToWorld();
+
+    if (!this.dungeonCleared) {
+      this.spawnDungeonWave(1);
+      this.showToast('Secret Sanctum! Survive 3 Waves for Treasure!');
+    } else {
+      this.showToast('Secret Sanctum (Cleared)');
+    }
+    sound.playCosmicChime();
+    this.hudDirty = true;
+    this.pushHud(true);
+  }
+
+  private spawnDungeonWave(wave: number): void {
+    const biome = getBiomeForDepth(this.depth);
+    const { hpScale, dmgScale, damageReduction } = getEnemyDepthScaling(this.depth + 1);
+    const w = 22 * TILE_SIZE;
+    const h = 15 * TILE_SIZE;
+    const count = wave === 3 ? 4 : 4 + wave;
+    for (let i = 0; i < count; i++) {
+      const bossKind = getBossKindForDepth(Math.min(MAX_CAVE_DEPTH, Math.ceil(this.depth / 5) * 5));
+      const isBoss = wave === 3 && i === 0 && Boolean(bossKind);
+      const kind: EnemyKind = isBoss
+        ? (bossKind as EnemyKind)
+        : biome.enemies[(i + wave) % biome.enemies.length];
+      const cfg = ENEMY_CONFIGS[kind];
+      const ex = TILE_SIZE * 3 + ((i + 0.5) / count) * (w - TILE_SIZE * 6);
+      const ey = TILE_SIZE * (3 + (i % 2) * 2.2);
+      const hp = Math.round(cfg.maxHp * (isBoss ? 0.58 : hpScale * (0.95 + wave * 0.14)));
+      const dmg = Math.max(2, Math.round(cfg.damage * (isBoss ? 0.85 : dmgScale * (0.95 + wave * 0.08))));
+      this.enemies.push({
+        id: this.nextEntityId++,
+        kind,
+        policy: cfg.policy,
+        name: cfg.name,
+        isBoss,
+        bossTitle: isBoss ? 'Sanctum Guardian' : undefined,
+        damageReduction: isBoss ? Math.min(0.45, damageReduction + 0.12) : damageReduction,
+        x: Math.min(w - TILE_SIZE * 2.5, Math.max(TILE_SIZE * 2.5, ex)),
+        y: Math.min(h - TILE_SIZE * 4.5, Math.max(TILE_SIZE * 2.5, ey)),
+        vx: 0,
+        vy: 0,
+        radius: isBoss ? 22 : cfg.radius,
+        hp,
+        maxHp: hp,
+        damage: dmg,
+        speed: cfg.speed,
+        state: 'move',
+        stateTimer: 0.35 + i * 0.08,
+        hasToken: false,
+        hitFlashTimer: 0,
+        koTimer: 0,
+        dirX: 0,
+        dirY: 1,
+        orbitAngle: Math.random() * Math.PI * 2,
+        facing: 1,
+      });
+    }
+  }
+
+  private exitSecretDungeon(): void {
+    const ret = this.dungeonReturnState;
+    if (!ret) {
+      this.returnHomeSafely();
+      return;
+    }
+    this.dungeonReturnState = null;
+    this.zone = 'cave';
+    this.caveGrid = ret.grid;
+    this.ores = ret.ores;
+    this.enemies = ret.enemies;
+    this.depth = ret.depth;
+    this.pickups = [];
+    this.projectiles = [];
+    this.lightningArcs = [];
+    this.hazards = [];
+    this.px = ret.x;
+    this.py = ret.y;
+    this.pvx = 0;
+    this.pvy = 0;
+    this.camX = this.px;
+    this.camY = this.py;
+    this.mapCacheDirty = true;
+    this.clampCameraToWorld();
+    sound.playTransition();
+    this.showToast(`Returned to Depth ${this.depth}`);
+    this.hudDirty = true;
+    this.pushHud(true);
   }
 
   private triggerSpaceDeath(): void {
@@ -2549,7 +2734,35 @@ export class GameEngine {
       return null;
     }
 
+    if (this.zone === 'dungeon' && this.caveGrid) {
+      const exitX = (22 / 2) * TILE_SIZE;
+      const exitY = (15 - 2.2) * TILE_SIZE;
+      if (Math.hypot(this.px - exitX, this.py - exitY) < 58) {
+        return {
+          id: 'exit_secret_dungeon',
+          label: this.dungeonCleared ? 'Exit Sanctum to Cave' : 'Flee Sanctum to Cave',
+          keyHint: 'E',
+        };
+      }
+      return null;
+    }
+
     if (this.zone === 'cave' && this.caveGrid) {
+      if (
+        this.caveGrid.secretDoorX !== undefined &&
+        this.caveGrid.secretDoorY !== undefined
+      ) {
+        const dx = this.caveGrid.secretDoorX * TILE_SIZE + 16;
+        const dy = this.caveGrid.secretDoorY * TILE_SIZE + 16;
+        if (Math.hypot(this.px - dx, this.py - dy) < 50) {
+          const cleared = this.clearedSecretDoorDepths.has(this.depth);
+          return {
+            id: 'enter_secret_dungeon',
+            label: cleared ? 'Secret Sanctum (Cleared)' : 'Enter Secret Dungeon',
+            keyHint: 'E',
+          };
+        }
+      }
       const exitX = this.caveGrid.spawnX * TILE_SIZE + 16;
       const exitY = (this.caveGrid.spawnY - 1) * TILE_SIZE + 16;
       if (Math.hypot(this.px - exitX, this.py - exitY) < 48) {
@@ -2714,7 +2927,25 @@ export class GameEngine {
         this.exitSpaceship();
         return;
       }
+    } else if (this.zone === 'dungeon') {
+      const exitX = (22 / 2) * TILE_SIZE;
+      const exitY = (15 - 2.2) * TILE_SIZE;
+      if (Math.hypot(this.px - exitX, this.py - exitY) < 58) {
+        this.exitSecretDungeon();
+        return;
+      }
     } else if (this.zone === 'cave' && this.caveGrid) {
+      if (
+        this.caveGrid.secretDoorX !== undefined &&
+        this.caveGrid.secretDoorY !== undefined
+      ) {
+        const dx = this.caveGrid.secretDoorX * TILE_SIZE + 16;
+        const dy = this.caveGrid.secretDoorY * TILE_SIZE + 16;
+        if (Math.hypot(this.px - dx, this.py - dy) < 50) {
+          this.enterSecretDungeon();
+          return;
+        }
+      }
       const exitX = this.caveGrid.spawnX * TILE_SIZE + 16;
       const exitY = (this.caveGrid.spawnY - 1) * TILE_SIZE + 16;
       if (Math.hypot(this.px - exitX, this.py - exitY) < 48) {
@@ -3040,7 +3271,7 @@ export class GameEngine {
             age: 0,
           });
         }
-        const celestialRoll = rollCelestialOrbitDrop(this.orbitGear, Math.random, 0.45);
+        const celestialRoll = rollCelestialOrbitDrop(this.orbitGear, Math.random, 0.2);
         if (celestialRoll.droppedItem) {
           const cel = this.normalizeGearItem(celestialRoll.droppedItem);
           this.orbitGear = celestialRoll.nextOrbitGear;
@@ -3050,6 +3281,87 @@ export class GameEngine {
         } else {
           this.showToast('Spaceship Cleared! Space-Exclusive Ores & Gems Dropped!');
         }
+        this.hudDirty = true;
+      }
+    }
+
+    // Secret Cave Dungeon multi-wave progression & treasure reward burst
+    if (this.zone === 'dungeon' && !this.dungeonCleared && countLivingEnemies(this.enemies) === 0) {
+      if (this.dungeonWave < 3) {
+        this.dungeonWave += 1;
+        this.spawnDungeonWave(this.dungeonWave);
+        sound.playCosmicChime();
+        this.showToast(`Secret Sanctum Wave ${this.dungeonWave}/3!`);
+        this.hudDirty = true;
+      } else {
+        this.dungeonCleared = true;
+        this.clearedSecretDoorDepths.add(this.depth);
+        const cx = (22 / 2) * TILE_SIZE;
+        const cy = (15 / 2) * TILE_SIZE;
+        const biome = getBiomeForDepth(this.depth);
+        sound.playCosmicChime();
+        this.spawnBurst(cx, cy, 34, '#c084fc', '#fde047');
+        // High-tier biome ore shower
+        const rarePool = biome.ores.length > 0 ? biome.ores : (['iron', 'gold'] as OreId[]);
+        const oreCount = 5 + Math.min(4, Math.floor(this.depth / 5));
+        for (let i = 0; i < oreCount; i++) {
+          const oreId = rarePool[Math.min(rarePool.length - 1, Math.max(0, rarePool.length - 1 - (i % Math.min(3, rarePool.length))))];
+          const ang = (i / oreCount) * Math.PI * 2;
+          this.pickups.push({
+            id: this.nextEntityId++,
+            kind: 'ore',
+            oreId,
+            x: cx,
+            y: cy,
+            vx: Math.cos(ang) * (58 + Math.random() * 28),
+            vy: Math.sin(ang) * (58 + Math.random() * 28),
+            z: 10,
+            vz: 120,
+            amount: 2,
+            age: 0,
+          });
+        }
+        // Monster essences + 1-2 cave gems
+        for (let e = 0; e < 3; e++) {
+          const ang = (e / 3) * Math.PI * 2 + 0.4;
+          this.pickups.push({
+            id: this.nextEntityId++,
+            kind: 'essence',
+            oreId: 'coal',
+            x: cx,
+            y: cy,
+            vx: Math.cos(ang) * 52,
+            vy: Math.sin(ang) * 52,
+            z: 10,
+            vz: 110,
+            amount: 1,
+            age: 0,
+          });
+        }
+        const gemCount = Math.random() < 0.55 ? 2 : 1;
+        for (let g = 0; g < gemCount; g++) {
+          const gt = CAVE_GEM_ORDER[Math.floor(Math.random() * CAVE_GEM_ORDER.length)];
+          const ang = g * Math.PI + 0.9;
+          this.pickups.push({
+            id: this.nextEntityId++,
+            kind: 'gem',
+            oreId: 'coal',
+            gemType: gt,
+            gemLevel: Math.random() < 0.25 ? 2 : 1,
+            x: cx,
+            y: cy,
+            vx: Math.cos(ang) * 64,
+            vy: Math.sin(ang) * 64,
+            z: 12,
+            vz: 132,
+            amount: 1,
+            age: 0,
+          });
+        }
+        const goldReward = 75 + this.depth * 18;
+        this.gold += goldReward;
+        this.saveToStorage();
+        this.showToast(`Sanctum Cleared! +${goldReward}g, Rare Ores, Essences & Gems!`);
         this.hudDirty = true;
       }
     }
@@ -3969,7 +4281,7 @@ export class GameEngine {
 
       let celestialToast: string | null = null;
       if (inSpace && this.zone === 'space') {
-        const celestialRoll = rollCelestialOrbitDrop(this.orbitGear, Math.random, 0.4);
+        const celestialRoll = rollCelestialOrbitDrop(this.orbitGear, Math.random, 0.2);
         if (celestialRoll.droppedItem) {
           const cel = this.normalizeGearItem(celestialRoll.droppedItem);
           this.orbitGear = celestialRoll.nextOrbitGear;
@@ -4324,7 +4636,12 @@ export class GameEngine {
                     : e.kind === 'crystal_wraith'
                       ? '#c084fc'
                       : '#22d3ee';
-              const offsets = e.kind === 'cosmic_duck' ? [-0.22, 0.22] : [0];
+              const offsets =
+                e.kind === 'cosmic_duck'
+                  ? [-0.22, 0.22]
+                  : e.kind === 'pulsar_architect'
+                    ? [-0.26, 0, 0.26]
+                    : [0];
               const baseAngle = Math.atan2(ny, nx);
               for (const angleOff of offsets) {
                 const a = baseAngle + angleOff;
@@ -4415,6 +4732,24 @@ export class GameEngine {
               e.stateTimer = timings.activeDuration;
               e.vx = e.dirX * e.speed * 2.35;
               e.vy = e.dirY * e.speed * 2.35;
+              if (e.kind === 'void_leviathan') {
+                const baseAngle = Math.atan2(e.dirY, e.dirX);
+                for (const off of [-0.18, 0.18]) {
+                  const a = baseAngle + off;
+                  this.projectiles.push({
+                    id: this.nextEntityId++,
+                    x: e.x + Math.cos(a) * 16,
+                    y: e.y + Math.sin(a) * 16,
+                    vx: Math.cos(a) * 205,
+                    vy: Math.sin(a) * 205,
+                    radius: 7,
+                    damage: Math.round(e.damage * 0.85),
+                    color: '#c084fc',
+                    life: 2.2,
+                    fromPlayer: false,
+                  });
+                }
+              }
             }
           } else if (e.state === 'active') {
             if (e.stateTimer <= 0) {
@@ -4487,7 +4822,12 @@ export class GameEngine {
                     : e.kind === 'crystal_wraith'
                       ? '#c084fc'
                       : '#22d3ee';
-              const offsets = e.kind === 'cosmic_duck' ? [-0.22, 0.22] : [0];
+              const offsets =
+                e.kind === 'cosmic_duck'
+                  ? [-0.22, 0.22]
+                  : e.kind === 'pulsar_architect'
+                    ? [-0.26, 0, 0.26]
+                    : [0];
               const baseAngle = Math.atan2(e.dirY, e.dirX);
               for (const angleOff of offsets) {
                 const a = baseAngle + angleOff;
@@ -5038,6 +5378,8 @@ export class GameEngine {
       this.renderSpace(ctx);
     } else if (this.zone === 'spaceship') {
       this.renderSpaceship(ctx);
+    } else if (this.zone === 'dungeon') {
+      this.renderSecretDungeon(ctx);
     } else {
       this.renderCave(ctx);
     }
@@ -5884,6 +6226,83 @@ export class GameEngine {
     this.renderSpaceEntities(ctx);
   }
 
+  private renderSecretDungeon(ctx: CanvasRenderingContext2D): void {
+    const cols = 22;
+    const rows = 15;
+    const w = cols * TILE_SIZE;
+    const h = rows * TILE_SIZE;
+    // Deep ancient stone sanctum floor & brick walls
+    ctx.fillStyle = '#0c0814';
+    ctx.fillRect(-160, -160, w + 320, h + 320);
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const edge = x === 0 || y === 0 || x === cols - 1 || y === rows - 1;
+        if (edge) {
+          ctx.fillStyle = (x + y) % 2 === 0 ? '#272038' : '#1e182d';
+          ctx.fillRect(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+          ctx.strokeStyle = '#4c3d6b';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x * TILE_SIZE + 2, y * TILE_SIZE + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+        } else {
+          ctx.fillStyle = (x + y) % 2 === 0 ? '#312742' : '#292038';
+          ctx.fillRect(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+          ctx.fillStyle = 'rgba(255,255,255,0.03)';
+          ctx.fillRect(x * TILE_SIZE + 2, y * TILE_SIZE + 2, TILE_SIZE - 4, 2);
+        }
+      }
+    }
+    // Glowing rune circle in center of sanctum
+    const pulse = 0.25 + Math.sin(this.elapsed * 3.8) * 0.1;
+    ctx.strokeStyle = this.dungeonCleared
+      ? `rgba(74, 222, 128, ${(pulse + 0.2).toFixed(2)})`
+      : `rgba(192, 132, 252, ${(pulse + 0.2).toFixed(2)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, 58, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Flickering wall torches
+    const torchPositions = [
+      [TILE_SIZE * 2, TILE_SIZE * 1.1],
+      [w - TILE_SIZE * 2, TILE_SIZE * 1.1],
+      [TILE_SIZE * 2, h - TILE_SIZE * 1.4],
+      [w - TILE_SIZE * 2, h - TILE_SIZE * 1.4],
+      [w / 2 - TILE_SIZE * 3, TILE_SIZE * 1.1],
+      [w / 2 + TILE_SIZE * 3, TILE_SIZE * 1.1],
+    ];
+    for (let i = 0; i < torchPositions.length; i++) {
+      const [tx, ty] = torchPositions[i];
+      const f = 0.85 + Math.sin(this.elapsed * 9 + i * 1.7) * 0.15;
+      const g = ctx.createRadialGradient(tx, ty, 2, tx, ty, 44 * f);
+      g.addColorStop(0, 'rgba(253, 224, 71, 0.34)');
+      g.addColorStop(0.5, 'rgba(249, 115, 22, 0.14)');
+      g.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(tx, ty, 44 * f, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(tx - 2, ty, 4, 8);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(tx - 3, ty - 5, 6, 6);
+    }
+
+    // Glowing exit portal back to cave
+    const ex = w / 2;
+    const ey = (rows - 2.2) * TILE_SIZE;
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.24)';
+    ctx.beginPath();
+    ctx.arc(ex, ey, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(ex, ey, 18, 0, Math.PI * 2);
+    ctx.stroke();
+
+    this.renderSpaceEntities(ctx);
+  }
+
   private renderCave(ctx: CanvasRenderingContext2D): void {
     if (!this.caveGrid) return;
     if (this.mapCacheDirty) {
@@ -5924,6 +6343,39 @@ export class GameEngine {
         ctx.strokeRect(sx + 1, sy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
         ctx.restore();
       }
+    }
+
+    // Glowing Secret Dungeon Door hidden inside the cave!
+    if (
+      this.caveGrid.secretDoorX !== undefined &&
+      this.caveGrid.secretDoorY !== undefined
+    ) {
+      const dx = this.caveGrid.secretDoorX * TILE_SIZE;
+      const dy = this.caveGrid.secretDoorY * TILE_SIZE;
+      const cleared = this.clearedSecretDoorDepths.has(this.depth);
+      const pulse = 0.72 + Math.sin(this.elapsed * 4.5) * 0.22;
+      const grad = ctx.createRadialGradient(dx + 16, dy + 16, 2, dx + 16, dy + 16, 30 * pulse);
+      grad.addColorStop(0, cleared ? 'rgba(74,222,128,0.42)' : 'rgba(192,132,252,0.58)');
+      grad.addColorStop(0.55, cleared ? 'rgba(34,197,94,0.16)' : 'rgba(250,204,21,0.22)');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(dx + 16, dy + 16, 30 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      // Stone archway & glowing rune door
+      ctx.fillStyle = '#18181b';
+      ctx.fillRect(dx + 3, dy + 2, 26, 28);
+      ctx.fillStyle = cleared ? '#365314' : '#4c1d95';
+      ctx.fillRect(dx + 6, dy + 5, 20, 24);
+      ctx.fillStyle = cleared ? '#4ade80' : '#facc15';
+      ctx.fillRect(dx + 4, dy + 3, 24, 3);
+      ctx.fillRect(dx + 14, dy + 12, 4, 4);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(dx + 20, dy + 17, 3, 3);
+      ctx.font = 'bold 6px Silkscreen, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = cleared ? '#bbf7d0' : '#fef08a';
+      ctx.fillText(cleared ? 'CLEARED' : 'SECRET', dx + 16, dy - 3);
     }
 
     // Uniform Mystery Ore Rocks (look identical until broken open)
@@ -6500,12 +6952,18 @@ export class GameEngine {
 
       // Translucent pixel slash arc during active swing
       if (t > 0.15 && t < 0.78) {
-        ctx.strokeStyle = tierDef.isCosmic ? '#e879f9' : (gemColor ?? tierDef.accentColor);
-        ctx.lineWidth = isPick ? 2 : wt === 'greataxe' ? 5 : tierDef.isCosmic || infused?.evolved ? 4 : 3;
-        ctx.globalAlpha = 0.78;
-        const arcR = isPick ? 26 : wt === 'greataxe' ? 40 : wt === 'dagger' ? 20 : wt === 'katana' ? 28 : 30;
+        const isAxeReach = wt === 'greataxe' || wt === 'master';
+        ctx.strokeStyle =
+          wt === 'master'
+            ? '#facc15'
+            : tierDef.isCosmic
+              ? '#e879f9'
+              : (gemColor ?? tierDef.accentColor);
+        ctx.lineWidth = isPick ? 2 : isAxeReach ? 5 : tierDef.isCosmic || infused?.evolved ? 4 : 3;
+        ctx.globalAlpha = 0.82;
+        const arcR = isPick ? 26 : isAxeReach ? 40 : wt === 'dagger' ? 20 : wt === 'katana' ? 28 : 30;
         ctx.beginPath();
-        ctx.arc(0, 0, arcR, this.swingAngle - 0.7, this.swingAngle + 0.7);
+        ctx.arc(0, 0, arcR, this.swingAngle - (isAxeReach ? 0.95 : 0.7), this.swingAngle + (isAxeReach ? 0.95 : 0.7));
         ctx.stroke();
         ctx.globalAlpha = 1;
       }
@@ -6524,8 +6982,8 @@ export class GameEngine {
     ctx.save();
     ctx.rotate(angle);
     // Wooden handle
-    ctx.fillStyle = '#78350f';
-    ctx.fillRect(6, -1.5, wt === 'greataxe' ? 22 : wt === 'dagger' ? 10 : 14, 3);
+    ctx.fillStyle = wt === 'master' ? '#fef08a' : '#78350f';
+    ctx.fillRect(6, -1.5, wt === 'greataxe' || wt === 'master' ? 22 : wt === 'dagger' ? 10 : 14, 3);
     if (isPick) {
       // Curved crescent double-pointed pickaxe head with metallic bevel & glint
       ctx.fillStyle = '#27272a';
@@ -6874,7 +7332,9 @@ export class GameEngine {
             ? 'Deep Space'
             : this.zone === 'spaceship'
               ? 'Alien Spaceship'
-              : biome.name,
+              : this.zone === 'dungeon'
+                ? 'Secret Sanctum'
+                : biome.name,
       hp: Math.round(this.hp),
       maxHp: Math.round(this.maxHp),
       activeTool: this.activeTool,
@@ -6933,6 +7393,10 @@ export class GameEngine {
       spaceshipWave: this.spaceshipWave,
       spaceshipTotalWaves: SPACESHIP_TOTAL_WAVES,
       spaceshipCleared: this.spaceshipCleared,
+      dungeonWave: this.dungeonWave,
+      dungeonTotalWaves: 3,
+      dungeonCleared: this.dungeonCleared,
+      tutorialSeen: this.tutorialSeen,
       amethystOrbCount: this.amethystOrbs.length,
       amethystMaxOrbs:
         this.weapon.infusedGem?.type === 'amethyst'
@@ -6991,6 +7455,7 @@ export class GameEngine {
       activeNeighbor: this.activeNeighbor ? { ...this.activeNeighbor } : null,
       cheatCodesUsed: [...this.cheatCodesUsed],
       spaceUnlocked: this.spaceUnlocked,
+      tutorialSeen: this.tutorialSeen,
       weapon: { ...this.weapon },
       pickaxe: { ...this.pickaxe },
       armor: { ...this.armor },
@@ -7083,6 +7548,7 @@ export class GameEngine {
       this.cheatCodesUsed = [];
     }
     this.spaceUnlocked = Boolean(parsed.spaceUnlocked);
+    this.tutorialSeen = Boolean(parsed.tutorialSeen);
     if (Array.isArray(parsed.gems)) {
       this.gems = parsed.gems
         .filter(

@@ -416,7 +416,7 @@ class SoundEngine {
     osc.stop(now + 0.16);
   }
 
-  public playAbility(kind: 'sword' | 'greataxe' | 'katana' | 'dagger'): void {
+  public playAbility(kind: 'sword' | 'greataxe' | 'katana' | 'dagger' | 'master'): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -445,7 +445,7 @@ class SoundEngine {
         osc.start(t);
         osc.stop(t + 0.21);
       });
-    } else if (kind === 'katana') {
+    } else if (kind === 'katana' || kind === 'master') {
       [1100, 1760].forEach((freq, idx) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();

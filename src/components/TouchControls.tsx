@@ -168,13 +168,26 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
       {/* Right Thumb: Contextual Interact, Rope Home, Big Round Roll & Ability, Tool Swap & Primary Swing/Mine */}
       <div className="pointer-events-auto flex flex-col items-end gap-3 touch-none">
-        {(hud.prompt || hud.zone === 'cave' || hud.zone === 'space' || hud.zone === 'spaceship') && (
+        {(hud.prompt ||
+          hud.zone === 'cave' ||
+          hud.zone === 'space' ||
+          hud.zone === 'spaceship' ||
+          hud.zone === 'dungeon') && (
           <div className="flex items-center gap-2.5">
-            {(hud.zone === 'cave' || hud.zone === 'space' || hud.zone === 'spaceship') && (
+            {(hud.zone === 'cave' ||
+              hud.zone === 'space' ||
+              hud.zone === 'spaceship' ||
+              hud.zone === 'dungeon') && (
               <button
                 type="button"
                 tabIndex={-1}
-                aria-label={hud.zone === 'spaceship' ? 'Exit Ship' : 'Go Home'}
+                aria-label={
+                  hud.zone === 'spaceship'
+                    ? 'Exit Ship'
+                    : hud.zone === 'dungeon'
+                      ? 'Exit Sanctum'
+                      : 'Go Home'
+                }
                 onPointerDown={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -183,7 +196,13 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
                 }}
                 className="hearth-panel px-4 py-3 sm:px-5 sm:py-3.5 text-xs sm:text-sm font-pixel text-[#bae6fd] active:border-[#38bdf8] whitespace-nowrap touch-none"
               >
-                {hud.zone === 'spaceship' ? 'Exit Ship' : hud.zone === 'space' ? 'Go Home' : 'Rope Home'}
+                {hud.zone === 'spaceship'
+                  ? 'Exit Ship'
+                  : hud.zone === 'dungeon'
+                    ? 'Exit Sanctum'
+                    : hud.zone === 'space'
+                      ? 'Go Home'
+                      : 'Rope Home'}
               </button>
             )}
             {hud.prompt && (

@@ -869,6 +869,99 @@ export function getEnemySprite(kind: EnemyKind, frame: 0 | 1): HTMLCanvasElement
           },
         );
       }
+      case 'solar_colossus': {
+        const vent = frame === 0 ? '..oOOYOOOOOOYOOo...' : '..oYOOYYYYYYOOYo...';
+        return makePixelCanvas(
+          [
+            '....oooo....oooo....',
+            '...oYYYYooooYYYYo...',
+            '..oYOOOORRRROOOOYo..',
+            '.oYOOODDDDDDDDOOOYo.',
+            'oYOOODYYYYYYYYDOOOYo',
+            'oYOODYYeeYYeeYYDOOYo',
+            'oYOOODRRRRRRRRDOOOYo',
+            '.oODDDDOYYYYODDDDOo.',
+            '.oODDDDoWWWWoDDDDOo.',
+            '..oORRRRWWWWWRRROo..',
+            vent,
+            '..oOOOo.oOOo.oOOOo..',
+            '.oRRRo..oRRo..oRRRo.',
+            '.oYYo...oYYo...oYYo.',
+            '..oo.....oo.....oo..',
+          ],
+          {
+            o: '#1c0b02',
+            Y: '#fde047',
+            O: '#f97316',
+            R: '#dc2626',
+            D: '#451a03',
+            W: '#fef9c3',
+            e: '#ffffff',
+          },
+        );
+      }
+      case 'void_leviathan': {
+        const coil = frame === 0 ? '.oCCPPPPVVVVPPPPCCo.' : '..oCCPPVVMMVVPPCCo..';
+        return makePixelCanvas(
+          [
+            '......oCCooCCo......',
+            '....ooCVVVVVVVCoo...',
+            '...oCVVPPPPPPVVCCo..',
+            '..oCVPPeeeeeePPVCo..',
+            '..oCVPPeWPPWWePVCo..',
+            '.oCCVPPVVMMVVPPVCCo.',
+            'oCCVVPPCCCCCCPPVVCCo',
+            '.oCVVPPDDDDDDPPVVCo.',
+            '..oVVPPCCMMCCPPVVCo.',
+            coil,
+            '...oVVPPooooPPVVCo..',
+            '....oCVVPPPPVVCCo...',
+            '.....oCCVVVVCCo.....',
+            '......oPPooCCo......',
+            '.......oo..oo.......',
+          ],
+          {
+            o: '#07020e',
+            C: '#22d3ee',
+            V: '#6d28d9',
+            P: '#a855f7',
+            D: '#2e1065',
+            M: '#f472b6',
+            e: '#67e8f9',
+            W: '#f8fafc',
+          },
+        );
+      }
+      case 'pulsar_architect': {
+        const ring = frame === 0 ? 'oCC..oSSWWWWSSo..CCo' : '.oCC.oWWCCCCWWo.CCo.';
+        return makePixelCanvas(
+          [
+            '........oWWo........',
+            '.......oWCCWo.......',
+            '......oWCSSCWo......',
+            '....ooWCSSWWSCWoo...',
+            '...oCCSSWCCWSSCCo...',
+            '..oCCSSWeCCeWSSCCo..',
+            '.oCCSSSWWCCWWSSSCCo.',
+            ring,
+            '.oCCSSSWWBBWWSSSCCo.',
+            '..oCCSSWBBBBWSSCCo..',
+            '...oCCSSWBBWSSCCo...',
+            '....ooWCSBBSCWoo....',
+            '......oWCSSCWo......',
+            '.......oWCCWo.......',
+            '........oCCo........',
+          ],
+          {
+            o: '#020617',
+            W: '#f8fafc',
+            S: '#cbd5e1',
+            C: '#38bdf8',
+            B: '#0284c7',
+            e: '#fbbf24',
+          },
+        );
+      }
     }
   });
 }

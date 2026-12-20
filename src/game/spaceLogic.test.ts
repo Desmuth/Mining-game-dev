@@ -204,17 +204,38 @@ test('Space difficulty scales with average equipped gear power level', () => {
   assert.ok(highDiff.dmgMult > lowDiff.dmgMult);
 });
 
-test('Space bosses / spaceships can drop thrown-out orbit gear upgraded to Celestial', () => {
+test('Space bosses / spaceships drop thrown-out orbit gear at 20% default chance upgraded to Celestial', () => {
   const lostSword = computeForgedItem('weapon', ['mythril'], 50, [], 'sword');
   const lostPick = computeForgedItem('pickaxe', ['iron'], 40);
   const noDrop = rollCelestialOrbitDrop([], () => 0, 1.0);
   assert.equal(noDrop.droppedItem, null);
 
-  const hit = rollCelestialOrbitDrop([lostPick, lostSword], () => 0.01, 0.45);
+  // Just above 20% misses default roll
+  const miss = rollCelestialOrbitDrop([lostPick, lostSword], () => 0.21);
+  assert.equal(miss.droppedItem, null);
+
+  // Below 20% hits default roll
+  const hit = rollCelestialOrbitDrop([lostPick, lostSword], () => 0.19);
   assert.ok(hit.droppedItem);
   assert.equal(hit.droppedItem?.isCelestial, true);
   // Prefers weapons over pickaxes
   assert.equal(hit.droppedItem?.category, 'weapon');
   assert.equal(hit.nextOrbitGear.length, 1);
   assert.equal(hit.nextOrbitGear[0].category, 'pickaxe');
+});
+
+test('Space spawns 4 distinct boss types across chunks', async () => {
+  const { SPACE_BOSS_POOL } = await import('./spaceLogic');
+  assert.equal(SPACE_BOSS_POOL.length, 4);
+  assert.equal(new Set(SPACE_BOSS_POOL).size, 4);
+  const seen = new Set<string>();
+  for (let cx = -15; cx <= 15; cx++) {
+    for (let cy = -15; cy <= 15; cy++) {
+      const chunk = generateSpaceChunk(cx, cy, 4242);
+      for (const e of chunk.enemies) {
+        if (e.isBoss) seen.add(e.kind);
+      }
+    }
+  }
+  assert.equal(seen.size, 4, `expected all 4 space bosses to spawn, got: ${Array.from(seen).join(', ')}`);
 });

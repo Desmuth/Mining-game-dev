@@ -61,7 +61,11 @@ export const GameHud: React.FC<GameHudProps> = ({
   const weapon = hud.weapon;
   const pickaxe = hud.pickaxe;
 
-  const inField = hud.zone === 'cave' || hud.zone === 'space' || hud.zone === 'spaceship';
+  const inField =
+    hud.zone === 'cave' ||
+    hud.zone === 'space' ||
+    hud.zone === 'spaceship' ||
+    hud.zone === 'dungeon';
   const inSpace = hud.zone === 'space' || hud.zone === 'spaceship';
   const activeInventory = inField ? hud.satchel : hud.stash;
   const visibleOres = ORE_ORDER.filter((id) => (activeInventory[id] ?? 0) > 0);
@@ -91,7 +95,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       ? 'Dash'
       : effectiveAbilityType === 'greataxe'
         ? 'Spin'
-        : effectiveAbilityType === 'katana'
+        : effectiveAbilityType === 'katana' || effectiveAbilityType === 'master'
           ? 'Blink'
           : 'Throw';
   const armorDrPct = Math.round((hud.armor.damageReduction ?? 0) * 100);
@@ -233,11 +237,15 @@ export const GameHud: React.FC<GameHudProps> = ({
                       ? hud.spaceshipCleared
                         ? 'Ship · Cleared'
                         : `Wave ${hud.spaceshipWave ?? 1}/${hud.spaceshipTotalWaves ?? 3}`
-                      : `D${hud.depth} · Lv ${getLevelInRegion(hud.depth)}/${LEVELS_PER_REGION}`}
+                      : hud.zone === 'dungeon'
+                        ? hud.dungeonCleared
+                          ? 'Sanctum · Cleared'
+                          : `Wave ${hud.dungeonWave ?? 1}/${hud.dungeonTotalWaves ?? 3}`
+                        : `D${hud.depth} · Lv ${getLevelInRegion(hud.depth)}/${LEVELS_PER_REGION}`}
               </div>
               <div className="text-[11px] sm:text-xs font-semibold text-[#f5efe6] truncate max-w-[110px] sm:max-w-none flex items-center gap-1.5">
                 <span className="truncate">{hud.biomeName}</span>
-                {(hud.zone === 'cave' || hud.zone === 'spaceship') && (
+                {(hud.zone === 'cave' || hud.zone === 'spaceship' || hud.zone === 'dungeon') && (
                   <span
                     data-testid="hud-living-foes"
                     className={`font-mono-num text-[10px] px-1.5 py-0.5 border shrink-0 ${
@@ -717,7 +725,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </span>
               </button>
 
-              {(hud.zone === 'cave' || hud.zone === 'space' || hud.zone === 'spaceship') && (
+              {(hud.zone === 'cave' ||
+                hud.zone === 'space' ||
+                hud.zone === 'spaceship' ||
+                hud.zone === 'dungeon') && (
                 <button
                   type="button"
                   tabIndex={-1}
@@ -728,15 +739,19 @@ export const GameHud: React.FC<GameHudProps> = ({
                   title={
                     hud.zone === 'spaceship'
                       ? 'Exit spaceship back to Deep Space [Q]'
-                      : 'Return home with all loot [Q]'
+                      : hud.zone === 'dungeon'
+                        ? 'Exit Secret Sanctum back to cave [Q]'
+                        : 'Return home with all loot [Q]'
                   }
                   className="hearth-panel px-4 py-3.5 text-xs sm:text-sm font-pixel text-[#bae6fd] hover:border-[#38bdf8] transition-colors cursor-pointer whitespace-nowrap"
                 >
                   {hud.zone === 'spaceship'
                     ? '[Q] Exit Ship'
-                    : hud.zone === 'space'
-                      ? '[Q] Warp Home'
-                      : '[Q] Rope Home'}
+                    : hud.zone === 'dungeon'
+                      ? '[Q] Exit Sanctum'
+                      : hud.zone === 'space'
+                        ? '[Q] Warp Home'
+                        : '[Q] Rope Home'}
                 </button>
               )}
             </div>

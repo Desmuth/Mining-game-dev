@@ -87,7 +87,7 @@ export function getSpaceDifficultyMult(
 export function rollCelestialOrbitDrop(
   orbitGear: readonly ForgedGearItem[],
   rng: () => number = Math.random,
-  chance = 0.4,
+  chance = 0.2,
 ): { droppedItem: ForgedGearItem | null; nextOrbitGear: ForgedGearItem[] } {
   if (!orbitGear || orbitGear.length === 0) {
     return { droppedItem: null, nextOrbitGear: [] };
@@ -132,6 +132,13 @@ export const SPACE_ENEMY_POOL: readonly EnemyKind[] = [
   'star_drifter',
   'plasma_beetle',
   'comet_drone',
+];
+
+export const SPACE_BOSS_POOL: readonly EnemyKind[] = [
+  'nebula_warden',
+  'solar_colossus',
+  'void_leviathan',
+  'pulsar_architect',
 ];
 
 export interface AmethystOrb {
@@ -492,11 +499,12 @@ export function generateSpaceChunk(
     });
   }
 
-  // Occasional roaming Nebula Warden boss away from origin
-  if (!isLanding && distFromOrigin >= 1.5 && rng() < 0.14) {
+  // Occasional roaming Space Boss away from origin
+  if (!isLanding && distFromOrigin >= 1.5 && rng() < 0.16) {
+    const bossKind = SPACE_BOSS_POOL[Math.floor(rng() * SPACE_BOSS_POOL.length)];
     enemies.push({
       id: `${key}:boss`,
-      kind: 'nebula_warden',
+      kind: bossKind,
       x: originX + SPACE_CHUNK_SIZE * 0.5,
       y: originY + SPACE_CHUNK_SIZE * 0.5,
       isBoss: true,

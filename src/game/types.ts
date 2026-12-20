@@ -1,6 +1,6 @@
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
-export type ZoneKind = 'surface' | 'cave' | 'space' | 'spaceship';
+export type ZoneKind = 'surface' | 'cave' | 'dungeon' | 'space' | 'spaceship';
 
 export type OreRarity =
   | 'common'
@@ -69,7 +69,7 @@ export type ToolSlot = 'weapon' | 'pickaxe';
 
 export type GearCategory = 'weapon' | 'pickaxe' | 'armor';
 
-export type WeaponType = 'sword' | 'greataxe' | 'katana' | 'dagger';
+export type WeaponType = 'sword' | 'greataxe' | 'katana' | 'dagger' | 'master';
 
 export type GemType = 'ruby' | 'sapphire' | 'emerald' | 'topaz' | 'onyx' | 'amethyst';
 
@@ -239,7 +239,10 @@ export type EnemyKind =
   | 'star_drifter'
   | 'plasma_beetle'
   | 'comet_drone'
-  | 'nebula_warden';
+  | 'nebula_warden'
+  | 'solar_colossus'
+  | 'void_leviathan'
+  | 'pulsar_architect';
 
 export type EnemyPolicy = 'hop_chaser' | 'orbiter' | 'charger' | 'ranged_kiter';
 
@@ -347,6 +350,8 @@ export interface CaveTileGrid {
   spawnY: number;
   ladderDownX: number;
   ladderDownY: number;
+  secretDoorX?: number;
+  secretDoorY?: number;
 }
 
 export interface DepthBiome {
@@ -403,7 +408,9 @@ export interface InteractionPrompt {
     | 'return_earth'
     | 'enter_spaceship'
     | 'exit_spaceship'
-    | 'spaceship_chest';
+    | 'spaceship_chest'
+    | 'enter_secret_dungeon'
+    | 'exit_secret_dungeon';
   label: string;
   keyHint: string;
 }
@@ -474,6 +481,10 @@ export interface HudSnapshot {
   spaceshipWave?: number;
   spaceshipTotalWaves?: number;
   spaceshipCleared?: boolean;
+  dungeonWave?: number;
+  dungeonTotalWaves?: number;
+  dungeonCleared?: boolean;
+  tutorialSeen?: boolean;
   amethystOrbCount?: number;
   amethystMaxOrbs?: number;
   equippedPowerLevel?: number;

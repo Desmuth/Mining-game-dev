@@ -151,11 +151,26 @@ export const WEAPON_TYPE_STATS: Record<WeaponType, WeaponTypeConfig> = {
     abilityDesc: 'Throw out & back, hitting foes both ways.',
     abilityCooldown: WEAPON_ABILITY_COOLDOWN,
   },
+  master: {
+    type: 'master',
+    label: 'Master',
+    noun: 'Omniblade',
+    damageMult: 1.5,
+    range: 78,
+    swingDuration: 0.14,
+    cooldown: 0.14,
+    arcHalf: 1.18,
+    speedLabel: 'Very Fast',
+    rangeLabel: 'Long',
+    abilityName: 'Blink Slash',
+    abilityDesc: 'Teleport to nearest foe and strike (1.5× dmg).',
+    abilityCooldown: WEAPON_ABILITY_COOLDOWN,
+  },
 };
 
 export function getWeaponType(item: Pick<ForgedGearItem, 'weaponType'> | null | undefined): WeaponType {
   const wt = item?.weaponType;
-  if (wt === 'greataxe' || wt === 'katana' || wt === 'dagger') return wt;
+  if (wt === 'greataxe' || wt === 'katana' || wt === 'dagger' || wt === 'master') return wt;
   return 'sword';
 }
 
@@ -1269,7 +1284,7 @@ export function createHybridMasterSword(
     ...best,
     id: `master_hybrid_${Date.now()}_${Math.floor(Math.random() * 100000)}`,
     category: 'weapon',
-    weaponType: 'sword',
+    weaponType: 'master',
     abilityWeaponType: 'katana',
     customArcHalf: axeCfg.arcHalf,
     customSwingDuration: daggerCfg.swingDuration,
@@ -2751,8 +2766,8 @@ export interface GeneratedCave {
 }
 
 export function generateCaveFloor(depth: number, seed: number): GeneratedCave {
-  const width = 42;
-  const height = 32;
+  const width = 58;
+  const height = 44;
   const tiles = new Uint8Array(width * height);
   tiles.fill(1); // Start solid wall
 
@@ -2780,29 +2795,29 @@ export function generateCaveFloor(depth: number, seed: number): GeneratedCave {
     }
   };
 
-  const carveCorridor = (x1: number, y1: number, x2: number, y2: number, halfWidth = 1.6) => {
+  const carveCorridor = (x1: number, y1: number, x2: number, y2: number, halfWidth = 2.0) => {
     const steps = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)) * 2;
     for (let i = 0; i <= steps; i++) {
       const t = steps === 0 ? 0 : i / steps;
-      const cx = x1 + (x2 - x1) * t + (rng() - 0.5) * 0.8;
-      const cy = y1 + (y2 - y1) * t + (rng() - 0.5) * 0.8;
+      const cx = x1 + (x2 - x1) * t + (rng() - 0.5) * 0.9;
+      const cy = y1 + (y2 - y1) * t + (rng() - 0.5) * 0.9;
       carveDisk(cx, cy, halfWidth);
     }
   };
 
-  // Create entrance chamber + 5-7 organic rooms
-  const roomCount = 6 + Math.min(3, Math.floor(depth / 2));
+  // Create entrance chamber + 8-12 larger organic rooms
+  const roomCount = 9 + Math.min(4, Math.floor(depth / 2));
   const rooms: Array<{ x: number; y: number; r: number }> = [];
 
-  const spawnX = 7;
+  const spawnX = 8;
   const spawnY = Math.floor(height / 2);
-  rooms.push({ x: spawnX, y: spawnY, r: 3.4 });
-  carveDisk(spawnX, spawnY, 3.4);
+  rooms.push({ x: spawnX, y: spawnY, r: 4.0 });
+  carveDisk(spawnX, spawnY, 4.0);
 
   for (let i = 1; i < roomCount; i++) {
-    const rx = Math.floor(11 + rng() * (width - 17));
-    const ry = Math.floor(5 + rng() * (height - 10));
-    const rr = 2.6 + rng() * 2.2;
+    const rx = Math.floor(13 + rng() * (width - 21));
+    const ry = Math.floor(6 + rng() * (height - 12));
+    const rr = 3.2 + rng() * 2.8;
     rooms.push({ x: rx, y: ry, r: rr });
     carveDisk(rx, ry, rr);
   }
@@ -2810,10 +2825,13 @@ export function generateCaveFloor(depth: number, seed: number): GeneratedCave {
   for (let i = 1; i < rooms.length; i++) {
     const prev = rooms[i - 1];
     const curr = rooms[i];
-    carveCorridor(prev.x, prev.y, curr.x, curr.y, 1.55);
+    carveCorridor(prev.x, prev.y, curr.x, curr.y, 2.0);
   }
   if (rooms.length >= 4) {
-    carveCorridor(rooms[1].x, rooms[1].y, rooms[rooms.length - 1].x, rooms[rooms.length - 1].y, 1.45);
+    carveCorridor(rooms[1].x, rooms[1].y, rooms[rooms.length - 1].x, rooms[rooms.length - 1].y, 1.85);
+  }
+  if (rooms.length >= 7) {
+    carveCorridor(rooms[2].x, rooms[2].y, rooms[rooms.length - 2].x, rooms[rooms.length - 2].y, 1.75);
   }
 
   // Guarantee a clean >= 3x3 open spawn area around (spawnX, spawnY)
@@ -3168,6 +3186,27 @@ export function generateCaveFloor(depth: number, seed: number): GeneratedCave {
     });
   }
 
+  // ~45% chance per floor to hide a glowing Secret Door leading to a multi-wave treasure dungeon
+  let secretDoorX: number | undefined;
+  let secretDoorY: number | undefined;
+  if (rng() < 0.45) {
+    const doorPool = floorCandidates
+      .filter(
+        (c) =>
+          c.d >= 6 &&
+          !occupied.has(c.ty * width + c.tx) &&
+          Math.hypot(c.tx - ladderDownX, c.ty - ladderDownY) >= 4.5 &&
+          Math.hypot(c.tx - spawnX, c.ty - spawnY) >= 5.5,
+      )
+      .sort((a, b) => b.wallNeighbors - a.wallNeighbors);
+    const chosen = doorPool[Math.floor(rng() * Math.min(8, Math.max(1, doorPool.length)))];
+    if (chosen) {
+      secretDoorX = chosen.tx;
+      secretDoorY = chosen.ty;
+      occupied.add(chosen.ty * width + chosen.tx);
+    }
+  }
+
   return {
     grid: {
       depth,
@@ -3178,6 +3217,9 @@ export function generateCaveFloor(depth: number, seed: number): GeneratedCave {
       spawnY,
       ladderDownX,
       ladderDownY,
+      ...(secretDoorX !== undefined && secretDoorY !== undefined
+        ? { secretDoorX, secretDoorY }
+        : {}),
     },
     ores,
     enemies,

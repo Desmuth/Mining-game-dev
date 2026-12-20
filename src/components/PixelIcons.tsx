@@ -153,7 +153,7 @@ export function WeaponIcon({
   accent = '#f8fafc',
   className = 'w-6 h-6',
 }: {
-  weaponType?: 'sword' | 'greataxe' | 'katana' | 'dagger';
+  weaponType?: 'sword' | 'greataxe' | 'katana' | 'dagger' | 'master';
   color?: string;
   accent?: string;
   className?: string;
@@ -166,6 +166,9 @@ export function WeaponIcon({
   }
   if (weaponType === 'dagger') {
     return <DaggerIcon color={color} accent={accent} className={className} />;
+  }
+  if (weaponType === 'master') {
+    return <SwordIcon color="#facc15" accent="#fef9c3" className={className} />;
   }
   return <SwordIcon color={color} accent={accent} className={className} />;
 }
