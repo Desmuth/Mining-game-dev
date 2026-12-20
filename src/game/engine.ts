@@ -20,6 +20,19 @@ import {
   getLevelInRegion,
 } from './data';
 import {
+  MAX_EQUIPPED_RACES,
+  RACE_ROLL_COST,
+  RACES,
+  computeRaceBonuses,
+  getEffectiveForgeUpgrades,
+  normalizeRaceState,
+  rollRace,
+  toggleEquipRace,
+  unlockAllRaces,
+  type RaceDef,
+  type RaceId,
+} from './races';
+import {
   AMETHYST_ORB_MAX_HITS,
   AMETHYST_RING_RADIUS,
   CHIMNEY_PORTAL_RADIUS,
@@ -216,6 +229,8 @@ export interface SaveData {
   cheatCodesUsed?: string[];
   spaceUnlocked?: boolean;
   tutorialSeen?: boolean;
+  ownedRaces?: RaceId[];
+  equippedRaces?: RaceId[];
   weapon: ForgedGearItem;
   pickaxe: ForgedGearItem;
   armor: ForgedGearItem;
@@ -234,6 +249,7 @@ const FLOAT_TEXT_POOL_SIZE = 32;
 const ANVIL_TILE = { x: 10, y: 12 };
 const FURNACE_TILE = { x: 8, y: 11 };
 const HEARTH_TILE = { x: 6, y: 12 };
+const RACE_ALTAR_TILE = { x: 4, y: 11 };
 const SIGNPOST_TILE = { x: 24, y: 10 };
 const CAVE_MOUTH_TILE = { x: 27, y: 12 };
 const NEIGHBOR_FENCE_SPOTS = [
@@ -303,6 +319,9 @@ export class GameEngine {
   private dungeonCleared = false;
   private clearedSecretDoorDepths = new Set<number>();
   private tutorialSeen = false;
+  private raceModalOpen = false;
+  private ownedRaces: RaceId[] = ['human'];
+  private equippedRaces: RaceId[] = ['human'];
   private spaceStarSeeds: Array<{ x: number; y: number; s: number; c: string; p: number }> = [];
   private amethystOrbs: AmethystOrb[] = [];
   private amethystShrapnels: AmethystShrapnel[] = [];
@@ -1240,6 +1259,82 @@ export class GameEngine {
     this.pushHud(true);
   }
 
+  public setRaceModalOpen(open: boolean): void {
+    this.raceModalOpen = open;
+    if (open) {
+      this.forgeOpen = false;
+      this.furnaceOpen = false;
+      this.gemModalOpen = false;
+      this.backpackOpen = false;
+      this.neighborModalOpen = false;
+      this.settingsOpen = false;
+    }
+    this.keysHeld.clear();
+    this.mouseDown = false;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchAttackHeld = false;
+    this.hudDirty = true;
+    this.pushHud(true);
+  }
+
+  private getRaceBonuses() {
+    return computeRaceBonuses(this.equippedRaces);
+  }
+
+  private syncPlayerMaxHp(preserveRatio = false): void {
+    const baseHp = this.armor.maxHp || 85;
+    const nextMax = Math.max(20, Math.round(baseHp * this.getRaceBonuses().maxHpMult));
+    if (preserveRatio && this.maxHp > 0) {
+      const ratio = this.hp / this.maxHp;
+      this.maxHp = nextMax;
+      this.hp = Math.min(this.maxHp, Math.max(1, Math.round(this.maxHp * ratio)));
+    } else {
+      this.maxHp = nextMax;
+      this.hp = Math.min(this.hp, this.maxHp);
+    }
+  }
+
+  public rollNewRace(): { race: RaceDef; isNew: boolean } | null {
+    if (this.essences < RACE_ROLL_COST) {
+      this.showToast(`Need ${RACE_ROLL_COST} Monster Essences to roll a race!`);
+      return null;
+    }
+    this.essences -= RACE_ROLL_COST;
+    const rolled = rollRace(Math.random);
+    const isNew = !this.ownedRaces.includes(rolled.id);
+    if (isNew) {
+      this.ownedRaces = [...this.ownedRaces, rolled.id];
+    }
+    sound.playCosmicChime();
+    this.spawnBurst(this.px, this.py, isNew ? 26 : 12, rolled.color, rolled.accent);
+    this.showToast(
+      isNew
+        ? `Unlocked ${rolled.rarity.toUpperCase()} race: ${rolled.name}!`
+        : `Rolled ${rolled.name} (already owned).`,
+    );
+    this.saveToStorage();
+    this.hudDirty = true;
+    this.pushHud(true);
+    return { race: rolled, isNew };
+  }
+
+  public toggleEquipRace(raceId: RaceId): { ok: boolean; message: string } {
+    const res = toggleEquipRace(this.ownedRaces, this.equippedRaces, raceId);
+    if (!res.ok) {
+      this.showToast(res.message);
+      return res;
+    }
+    this.equippedRaces = res.equippedRaces;
+    this.syncPlayerMaxHp(true);
+    sound.playPickup();
+    this.showToast(res.message);
+    this.saveToStorage();
+    this.hudDirty = true;
+    this.pushHud(true);
+    return res;
+  }
+
   public setScreenShake(enabled: boolean): void {
     this.settings = { ...this.settings, screenShake: enabled };
     if (!enabled) {
@@ -1356,8 +1451,11 @@ export class GameEngine {
       }
       if (res.nextArmor) {
         this.armor = this.normalizeGearItem(res.nextArmor);
-        this.maxHp = this.armor.maxHp || 100;
+        this.syncPlayerMaxHp(false);
         this.hp = this.maxHp;
+      }
+      if (res.unlockAllRaces) {
+        this.ownedRaces = unlockAllRaces();
       }
       if (GAMEPLAY_CHEAT_CODES.has(res.code) && !this.cheatCodesUsed.includes(res.code)) {
         this.cheatCodesUsed = [...this.cheatCodesUsed, res.code];
@@ -1437,6 +1535,12 @@ export class GameEngine {
         this.addTrauma(0.28);
         this.saveToStorage();
         this.showToast(`${res.code}: ${res.nextWeapon.name} (ZERO ability & roll cooldown)!`);
+      } else if (res.unlockAllRaces) {
+        sound.playCosmicChime();
+        this.spawnBurst(this.px, this.py, 36, '#fb7185', '#fde047');
+        this.addTrauma(0.32);
+        this.saveToStorage();
+        this.showToast(`RUN: All ${this.ownedRaces.length} races unlocked! Equip up to ${MAX_EQUIPPED_RACES}!`);
       }
 
       this.hudDirty = true;
@@ -1494,7 +1598,8 @@ export class GameEngine {
   }
 
   public startForgeSession(ingredients: CrucibleIngredient[]): boolean {
-    const maxSlots = getMaxForgeSlots(this.upgrades.anvilLevel);
+    const effUpgrades = getEffectiveForgeUpgrades(this.upgrades, this.equippedRaces);
+    const maxSlots = getMaxForgeSlots(effUpgrades.anvilLevel);
     const res = deductCrucibleIngredients(this.stash, this.alloys, ingredients, maxSlots);
     if (!res) return false;
     this.stash = res.nextStash;
@@ -1664,10 +1769,12 @@ export class GameEngine {
     }
     const res = sellOreFromStash(this.stash, this.gold, oreId, amount);
     if (!res) return false;
+    const goldMult = this.getRaceBonuses().goldMult;
+    const bonusGold = Math.round(res.earned * goldMult) - res.earned;
     this.stash = res.nextStash;
-    this.gold = res.nextGold;
+    this.gold = res.nextGold + Math.max(0, bonusGold);
     sound.playPickup();
-    this.showToast(`Sold ${res.soldCount}x ${ORES[oreId].shortName} (+${res.earned}G)`);
+    this.showToast(`Sold ${res.soldCount}x ${ORES[oreId].shortName} (+${res.earned + Math.max(0, bonusGold)}G)`);
     this.saveToStorage();
     this.hudDirty = true;
     this.pushHud(true);
@@ -1681,10 +1788,12 @@ export class GameEngine {
     }
     const res = sellGearFromBackpack(this.backpackGear, this.gold, index);
     if (!res) return false;
+    const goldMult = this.getRaceBonuses().goldMult;
+    const bonusGold = Math.round(res.earned * goldMult) - res.earned;
     this.backpackGear = res.nextBackpack;
-    this.gold = res.nextGold;
+    this.gold = res.nextGold + Math.max(0, bonusGold);
     sound.playPickup();
-    this.showToast(`Sold ${res.soldItem.name} (+${res.earned}G)`);
+    this.showToast(`Sold ${res.soldItem.name} (+${res.earned + Math.max(0, bonusGold)}G)`);
     this.saveToStorage();
     this.hudDirty = true;
     this.pushHud(true);
@@ -1880,6 +1989,9 @@ export class GameEngine {
     this.spaceUnlocked = false;
     this.lastDeathWasSpace = false;
     this.tutorialSeen = false;
+    this.raceModalOpen = false;
+    this.ownedRaces = ['human'];
+    this.equippedRaces = ['human'];
     this.dungeonReturnState = null;
     this.dungeonWave = 0;
     this.dungeonCleared = false;
@@ -2641,6 +2753,14 @@ export class GameEngine {
         return { id: 'forge', label: 'Forge Gear at Anvil', keyHint: 'E' };
       }
 
+      const distRace = Math.hypot(
+        this.px - (RACE_ALTAR_TILE.x * TILE_SIZE + 16),
+        this.py - (RACE_ALTAR_TILE.y * TILE_SIZE + 16),
+      );
+      if (distRace < 48) {
+        return { id: 'race_altar', label: 'Change / Roll Race (50 Essences)', keyHint: 'E' };
+      }
+
       const distHearth = Math.hypot(
         this.px - (HEARTH_TILE.x * TILE_SIZE + 16),
         this.py - (HEARTH_TILE.y * TILE_SIZE + 16),
@@ -2836,6 +2956,15 @@ export class GameEngine {
         return;
       }
 
+      const distRace = Math.hypot(
+        this.px - (RACE_ALTAR_TILE.x * TILE_SIZE + 16),
+        this.py - (RACE_ALTAR_TILE.y * TILE_SIZE + 16),
+      );
+      if (distRace < 48) {
+        this.setRaceModalOpen(true);
+        return;
+      }
+
       const distHearth = Math.hypot(
         this.px - (HEARTH_TILE.x * TILE_SIZE + 16),
         this.py - (HEARTH_TILE.y * TILE_SIZE + 16),
@@ -3023,6 +3152,7 @@ export class GameEngine {
       this.furnaceOpen ||
       this.gemModalOpen ||
       this.backpackOpen ||
+      this.raceModalOpen ||
       this.neighborModalOpen ||
       this.settingsOpen
     ) {
@@ -3122,12 +3252,18 @@ export class GameEngine {
         this.spawnBurst(this.px, this.py + 8, 1, '#e2e8f0', '#94a3b8');
       }
     } else {
-      const moveSpeed = this.spinTimer > 0 ? 156 : 148;
+      const baseSpeed = this.spinTimer > 0 ? 156 : 148;
+      const moveSpeed = baseSpeed * this.getRaceBonuses().moveSpeedMult;
       this.pvx += (ix * moveSpeed - this.pvx) * Math.min(1, dt * 16);
       this.pvy += (iy * moveSpeed - this.pvy) * Math.min(1, dt * 16);
       this.moveCircleWithCollisions(this.pvx * dt, this.pvy * dt);
     }
     this.walkDist += Math.hypot(this.px - prevX, this.py - prevY);
+    // Passive HP regen from Legendary Phoenix-Kin race
+    const regenPct = this.getRaceBonuses().regenPerSecPct;
+    if (regenPct > 0 && this.hp > 0 && this.hp < this.maxHp) {
+      this.hp = Math.min(this.maxHp, this.hp + this.maxHp * regenPct * dt);
+    }
 
     // Great Axe Whirlwind spinning AoE hits while moving freely
     if (this.spinTimer > 0 && this.isCombatZone()) {
@@ -3438,7 +3574,7 @@ export class GameEngine {
     if (Math.abs(this.rollDirX) > 0.08) this.pFacing = this.rollDirX > 0 ? 1 : -1;
 
     this.rollTimer = ROLL_DURATION;
-    this.rollCooldown = this.weapon.isMaster ? 0 : ROLL_COOLDOWN;
+    this.rollCooldown = this.weapon.isMaster ? 0 : ROLL_COOLDOWN * this.getRaceBonuses().cooldownMult;
     this.invulnTimer = Math.max(this.invulnTimer, ROLL_IFRAMES);
     sound.playRoll();
     this.spawnBurst(this.px, this.py + 6, 8, '#cbd5e1', '#ffffff');
@@ -3477,7 +3613,8 @@ export class GameEngine {
     if (this.activeTool === 'pickaxe') {
       if (this.fortuneCooldown > 0) return;
       this.fortuneTimer = FORTUNE_DURATION;
-      this.fortuneCooldown = getAbilityCooldownForItem(this.pickaxe, FORTUNE_COOLDOWN);
+      this.fortuneCooldown =
+        getAbilityCooldownForItem(this.pickaxe, FORTUNE_COOLDOWN) * this.getRaceBonuses().cooldownMult;
       sound.playCosmicChime();
       this.spawnBurst(this.px, this.py, 22, '#facc15', '#4ade80');
       this.addTrauma(0.14);
@@ -3492,7 +3629,8 @@ export class GameEngine {
     const wt = this.weapon.abilityWeaponType ?? getWeaponType(this.weapon);
     const aim = this.getAimDirection();
     this.activeTool = 'weapon';
-    this.abilityCooldown = getAbilityCooldownForItem(this.weapon, WEAPON_ABILITY_COOLDOWN);
+    this.abilityCooldown =
+      getAbilityCooldownForItem(this.weapon, WEAPON_ABILITY_COOLDOWN) * this.getRaceBonuses().cooldownMult;
     sound.playAbility(wt);
 
     if (wt === 'sword') {
@@ -3598,9 +3736,10 @@ export class GameEngine {
   }
 
   private dealAbilityDamage(enemy: Enemy, rawBaseDamage: number, fxColor: string, label: string): void {
+    const rb = this.getRaceBonuses();
     const gem = this.weapon.infusedGem ?? null;
-    const rawElem = gem ? getGemElementalDamage(gem) : 0;
-    const baseDmg = applyEnemyDamageReduction(rawBaseDamage, enemy.damageReduction ?? 0);
+    const rawElem = gem ? Math.round(getGemElementalDamage(gem) * rb.gemDamageMult) : 0;
+    const baseDmg = applyEnemyDamageReduction(Math.round(rawBaseDamage * rb.damageMult), enemy.damageReduction ?? 0);
     const elemDmg = rawElem > 0 ? applyEnemyDamageReduction(rawElem, enemy.damageReduction ?? 0) : 0;
     const total = baseDmg + elemDmg;
     enemy.hp -= total;
@@ -3853,7 +3992,8 @@ export class GameEngine {
       } else {
         hitRockWithPick = true;
         const hit = computeMiningHit(this.pickaxe, ore.tierRequired);
-        ore.hp -= hit.damage;
+        const boostedMineDmg = Math.max(1, Math.round(hit.damage * this.getRaceBonuses().minePowerMult));
+        ore.hp -= boostedMineDmg;
         ore.hitFlashTimer = 0.07;
         ore.shakeTimer = 0.18;
         sound.playMineHit(hit.effective);
@@ -3902,14 +4042,25 @@ export class GameEngine {
       }
 
       hitEnemyWithWeapon = true;
+      const rb = this.getRaceBonuses();
+      const boostedWeapon =
+        rb.damageMult !== 1
+          ? { ...this.weapon, damage: Math.max(1, Math.round(this.weapon.damage * rb.damageMult)) }
+          : this.weapon;
       const hit = computeWeaponHit(
-        this.weapon,
+        boostedWeapon,
         enemy.hp,
         dx,
         dy,
         false,
         enemy.damageReduction ?? 0,
       );
+      if (hit.elementalDamage > 0 && rb.gemDamageMult !== 1) {
+        const extraElem = Math.round(hit.elementalDamage * (rb.gemDamageMult - 1));
+        hit.elementalDamage += extraElem;
+        hit.totalDamage += extraElem;
+        hit.isKill = enemy.hp - hit.totalDamage <= 0;
+      }
       enemy.hp -= hit.totalDamage;
       enemy.hitFlashTimer = 0.06;
 
@@ -4159,12 +4310,17 @@ export class GameEngine {
 
     for (const entry of ore.drops) {
       const oreDef = ORES[entry.oreId];
-      const finalAmount = rollPickaxeOreDropAmount(
+      const rawAmount = rollPickaxeOreDropAmount(
         entry.amount,
         this.pickaxe,
         Math.random,
         this.fortuneTimer > 0,
       );
+      const oreMult = this.getRaceBonuses().oreDropMult;
+      const finalAmount =
+        oreMult > 1
+          ? Math.floor(rawAmount * oreMult) + (Math.random() < (rawAmount * oreMult) % 1 ? 1 : 0)
+          : rawAmount;
       this.spawnBurst(ore.x, ore.y, 6, oreDef.color, oreDef.highlight);
       for (let k = 0; k < finalAmount; k++) {
         const ang = Math.random() * Math.PI * 2;
@@ -4255,6 +4411,15 @@ export class GameEngine {
     if (spaceEid) {
       this.spaceKilledEnemyIds.add(spaceEid);
       this.spaceEnemyIdMap.delete(enemy.id);
+    }
+
+    // Mythic Vampire race: heal 1% of max health on every kill!
+    const healPct = this.getRaceBonuses().healOnKillPct;
+    if (healPct > 0 && this.hp > 0 && this.hp < this.maxHp) {
+      const healAmt = Math.max(1, Math.round(this.maxHp * healPct));
+      this.hp = Math.min(this.maxHp, this.hp + healAmt);
+      this.spawnFloatingText(this.px, this.py - 22, `+${healAmt} HP`, '#fb7185');
+      this.hudDirty = true;
     }
 
     // Amethyst / Beta Amethyst gem: queue orb generation for 1 frame after kill/explosion
@@ -5101,7 +5266,7 @@ export class GameEngine {
 
   private damagePlayer(amount: number, dirX: number, dirY: number): void {
     if (this.invulnTimer > 0 || this.phase !== 'playing') return;
-    const armorDR = this.armor.damageReduction ?? 0;
+    const armorDR = (this.armor.damageReduction ?? 0) + this.getRaceBonuses().defenseBonus;
     const reducedAmount = applyPlayerArmorReduction(amount, armorDR);
     this.hp = Math.max(0, this.hp - reducedAmount);
     this.invulnTimer = 0.68;
@@ -5173,6 +5338,7 @@ export class GameEngine {
       if (t === 3 || t === 4 || t === 5) return true;
       if (tx === ANVIL_TILE.x && ty === ANVIL_TILE.y) return true;
       if (tx === FURNACE_TILE.x && ty === FURNACE_TILE.y) return true;
+      if (tx === RACE_ALTAR_TILE.x && ty === RACE_ALTAR_TILE.y) return true;
       if (tx === SIGNPOST_TILE.x && ty === SIGNPOST_TILE.y) return true;
       return false;
     }
@@ -5386,6 +5552,10 @@ export class GameEngine {
 
     // Draw player (unless hidden? Keep player idling on title screen in the smithy!)
     this.renderPlayer(ctx);
+
+    // Draw combat projectiles & FX across ALL zones (fixes invisible star fragments in caves
+    // and invisible thrown daggers / blink trails / lightning arcs in Space, Spaceship & Sanctum!)
+    this.renderCombatFx(ctx);
 
     // Draw particles
     for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
@@ -5764,6 +5934,41 @@ export class GameEngine {
     );
     ctx.fill();
 
+    // Glowing Race Altar Shrine on the courtyard (change / roll races for 50 essences!)
+    const rax = RACE_ALTAR_TILE.x * TILE_SIZE;
+    const ray = RACE_ALTAR_TILE.y * TILE_SIZE;
+    const rPulse = 0.8 + Math.sin(this.elapsed * 4.5) * 0.2;
+    const rGlow = ctx.createRadialGradient(rax + 16, ray + 14, 2, rax + 16, ray + 14, 28 * rPulse);
+    rGlow.addColorStop(0, 'rgba(244, 63, 94, 0.45)');
+    rGlow.addColorStop(0.55, 'rgba(192, 132, 252, 0.26)');
+    rGlow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rGlow;
+    ctx.beginPath();
+    ctx.arc(rax + 16, ray + 14, 28 * rPulse, 0, Math.PI * 2);
+    ctx.fill();
+    // Stone pedestal & floating crystal
+    ctx.fillStyle = '#1e1b2e';
+    ctx.fillRect(rax + 5, ray + 14, 22, 14);
+    ctx.fillStyle = '#6d28d9';
+    ctx.fillRect(rax + 7, ray + 16, 18, 10);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(rax + 4, ray + 12, 24, 3);
+    const bob = Math.sin(this.elapsed * 5) * 2.5;
+    ctx.fillStyle = '#fb7185';
+    ctx.beginPath();
+    ctx.moveTo(rax + 16, ray + 1 + bob);
+    ctx.lineTo(rax + 21, ray + 7 + bob);
+    ctx.lineTo(rax + 16, ray + 12 + bob);
+    ctx.lineTo(rax + 11, ray + 7 + bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#fef9c3';
+    ctx.fillRect(rax + 14, ray + 4 + bob, 3, 3);
+    ctx.font = 'bold 6px Silkscreen, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fecdd3';
+    ctx.fillText('RACES', rax + 16, ray - 2);
+
     // Depth Signpost near Cave
     ctx.fillStyle = '#5c3a21';
     ctx.fillRect(SIGNPOST_TILE.x * TILE_SIZE + 13, SIGNPOST_TILE.y * TILE_SIZE + 12, 6, 18);
@@ -6045,8 +6250,60 @@ export class GameEngine {
       ctx.arc(pr.x, pr.y, pr.radius, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
 
-    // Amethyst / Beta Amethyst exploded shrapnels
+  private renderCombatFx(ctx: CanvasRenderingContext2D): void {
+    // Chain Lightning Arcs from Topaz weapons (visible in ALL zones)
+    for (const arc of this.lightningArcs) {
+      const alpha = Math.max(0, Math.min(1, arc.life / arc.maxLife));
+      const midX = (arc.x1 + arc.x2) / 2 + (Math.random() - 0.5) * 14;
+      const midY = (arc.y1 + arc.y2) / 2 + (Math.random() - 0.5) * 14;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(arc.x1, arc.y1);
+      ctx.lineTo(midX, midY);
+      ctx.lineTo(arc.x2, arc.y2);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Katana / Master Blink Slash afterimage line (visible in ALL zones)
+    for (const fx of this.blinkSlashFx) {
+      const alpha = Math.max(0, fx.life / fx.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = fx.color;
+      ctx.lineWidth = 4 * alpha + 1;
+      ctx.beginPath();
+      ctx.moveTo(fx.x1, fx.y1);
+      ctx.lineTo(fx.x2, fx.y2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Thrown Boomerang Daggers (visible in ALL zones!)
+    for (const dg of this.boomerangDaggers) {
+      ctx.save();
+      ctx.translate(Math.round(dg.x), Math.round(dg.y));
+      ctx.rotate(dg.rotation);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(-9, -3, 18, 6);
+      ctx.fillStyle = dg.isCosmic ? '#e879f9' : dg.color;
+      ctx.fillRect(-6, -2, 12, 4);
+      ctx.fillStyle = dg.accentColor;
+      ctx.fillRect(4, -1.5, 5, 3);
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(-8, -1.5, 4, 3);
+      ctx.restore();
+    }
+
+    // Amethyst / Beta Amethyst exploded star fragments (visible in ALL zones!)
     for (const sh of this.amethystShrapnels) {
       ctx.save();
       ctx.translate(sh.x, sh.y);
@@ -6055,12 +6312,20 @@ export class GameEngine {
         ctx.shadowColor = '#fde047';
         ctx.shadowBlur = 10;
       }
+      ctx.fillStyle = '#0f0720';
+      ctx.beginPath();
+      ctx.moveTo(7.5, 0);
+      ctx.lineTo(-5, -4);
+      ctx.lineTo(-2.5, 0);
+      ctx.lineTo(-5, 4);
+      ctx.closePath();
+      ctx.fill();
       ctx.fillStyle = sh.color;
       ctx.beginPath();
-      ctx.moveTo(6, 0);
-      ctx.lineTo(-4, -3);
+      ctx.moveTo(6.5, 0);
+      ctx.lineTo(-4, -3.2);
       ctx.lineTo(-2, 0);
-      ctx.lineTo(-4, 3);
+      ctx.lineTo(-4, 3.2);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
@@ -6688,56 +6953,6 @@ export class GameEngine {
       ctx.restore();
     }
 
-    // Chain Lightning Arcs from Topaz weapons
-    for (const arc of this.lightningArcs) {
-      const alpha = Math.max(0, Math.min(1, arc.life / arc.maxLife));
-      const midX = (arc.x1 + arc.x2) / 2 + (Math.random() - 0.5) * 14;
-      const midY = (arc.y1 + arc.y2) / 2 + (Math.random() - 0.5) * 14;
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.strokeStyle = '#facc15';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(arc.x1, arc.y1);
-      ctx.lineTo(midX, midY);
-      ctx.lineTo(arc.x2, arc.y2);
-      ctx.stroke();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Katana Blink Slash afterimage line
-    for (const fx of this.blinkSlashFx) {
-      const alpha = Math.max(0, fx.life / fx.maxLife);
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.strokeStyle = fx.color;
-      ctx.lineWidth = 4 * alpha + 1;
-      ctx.beginPath();
-      ctx.moveTo(fx.x1, fx.y1);
-      ctx.lineTo(fx.x2, fx.y2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Thrown Boomerang Daggers
-    for (const dg of this.boomerangDaggers) {
-      ctx.save();
-      ctx.translate(Math.round(dg.x), Math.round(dg.y));
-      ctx.rotate(dg.rotation);
-      ctx.fillStyle = '#18181b';
-      ctx.fillRect(-8, -2.5, 16, 5);
-      ctx.fillStyle = dg.isCosmic ? '#c084fc' : dg.color;
-      ctx.fillRect(-6, -1.8, 12, 3.6);
-      ctx.fillStyle = dg.accentColor;
-      ctx.fillRect(4, -1.4, 5, 2.8);
-      ctx.fillStyle = '#78350f';
-      ctx.fillRect(-8, -1.4, 4, 2.8);
-      ctx.restore();
-    }
-
     // Projectiles
     for (const pr of this.projectiles) {
       ctx.fillStyle = '#09090b';
@@ -7351,10 +7566,12 @@ export class GameEngine {
       gold: this.gold,
       backpackGear: [...this.backpackGear],
       upgrades: { ...this.upgrades },
+      effectiveUpgrades: getEffectiveForgeUpgrades(this.upgrades, this.equippedRaces),
       forgeOpen: this.forgeOpen,
       furnaceOpen: this.furnaceOpen,
       gemModalOpen: this.gemModalOpen,
       backpackOpen: this.backpackOpen,
+      raceModalOpen: this.raceModalOpen,
       settingsOpen: this.settingsOpen,
       settings: { ...this.settings },
       muted: sound.muted,
@@ -7375,12 +7592,14 @@ export class GameEngine {
       orbitCount: this.orbitGear.length,
       cosmicDropCount: this.landedCosmicPickups.length,
       rollCooldown: this.rollCooldown,
-      rollMaxCooldown: this.weapon.isMaster ? 0 : ROLL_COOLDOWN,
+      rollMaxCooldown: this.weapon.isMaster ? 0 : ROLL_COOLDOWN * this.getRaceBonuses().cooldownMult,
       abilityCooldown: this.abilityCooldown,
-      abilityMaxCooldown: getAbilityCooldownForItem(this.weapon, WEAPON_ABILITY_COOLDOWN),
+      abilityMaxCooldown:
+        getAbilityCooldownForItem(this.weapon, WEAPON_ABILITY_COOLDOWN) * this.getRaceBonuses().cooldownMult,
       fortuneTimer: this.fortuneTimer,
       fortuneCooldown: this.fortuneCooldown,
-      fortuneMaxCooldown: getAbilityCooldownForItem(this.pickaxe, FORTUNE_COOLDOWN),
+      fortuneMaxCooldown:
+        getAbilityCooldownForItem(this.pickaxe, FORTUNE_COOLDOWN) * this.getRaceBonuses().cooldownMult,
       neighborModalOpen: this.neighborModalOpen,
       activeNeighbor: this.activeNeighbor ? { ...this.activeNeighbor } : null,
       saveSlots: this.getSaveSlotSummaries(),
@@ -7397,6 +7616,8 @@ export class GameEngine {
       dungeonTotalWaves: 3,
       dungeonCleared: this.dungeonCleared,
       tutorialSeen: this.tutorialSeen,
+      ownedRaces: [...this.ownedRaces],
+      equippedRaces: [...this.equippedRaces],
       amethystOrbCount: this.amethystOrbs.length,
       amethystMaxOrbs:
         this.weapon.infusedGem?.type === 'amethyst'
@@ -7456,6 +7677,8 @@ export class GameEngine {
       cheatCodesUsed: [...this.cheatCodesUsed],
       spaceUnlocked: this.spaceUnlocked,
       tutorialSeen: this.tutorialSeen,
+      ownedRaces: [...this.ownedRaces],
+      equippedRaces: [...this.equippedRaces],
       weapon: { ...this.weapon },
       pickaxe: { ...this.pickaxe },
       armor: { ...this.armor },
@@ -7549,6 +7772,9 @@ export class GameEngine {
     }
     this.spaceUnlocked = Boolean(parsed.spaceUnlocked);
     this.tutorialSeen = Boolean(parsed.tutorialSeen);
+    const raceState = normalizeRaceState(parsed.ownedRaces, parsed.equippedRaces);
+    this.ownedRaces = raceState.ownedRaces;
+    this.equippedRaces = raceState.equippedRaces;
     if (Array.isArray(parsed.gems)) {
       this.gems = parsed.gems
         .filter(
@@ -7594,7 +7820,7 @@ export class GameEngine {
         gemsFound: parsed.stats.gemsFound ?? 0,
       };
     }
-    this.maxHp = this.armor.maxHp || 100;
+    this.syncPlayerMaxHp(false);
     this.hp = this.maxHp;
   }
 

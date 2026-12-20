@@ -35,6 +35,7 @@ interface GameHudProps {
   onOpenForge: () => void;
   onOpenFurnace: () => void;
   onOpenGems: () => void;
+  onOpenRaces: () => void;
   onOpenBackpack: () => void;
   onOpenSettings: () => void;
   onToggleMute: () => void;
@@ -52,6 +53,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onOpenForge,
   onOpenFurnace,
   onOpenGems,
+  onOpenRaces,
   onOpenBackpack,
   onOpenSettings,
   onToggleMute,
@@ -328,8 +330,8 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
 
         {/* Top-Right Utility Controls */}
-        <div className="flex items-center gap-2 sm:gap-2.5 pointer-events-auto shrink-0">
-          {!hud.forgeOpen && !hud.furnaceOpen && !hud.gemModalOpen && !hud.backpackOpen && (
+        <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
+          {!hud.forgeOpen && !hud.furnaceOpen && !hud.gemModalOpen && !hud.backpackOpen && !hud.raceModalOpen && (
             <button
               type="button"
               data-testid="hud-backpack-btn"
@@ -339,72 +341,90 @@ export const GameHud: React.FC<GameHudProps> = ({
                 e.currentTarget.blur();
                 onOpenBackpack();
               }}
-              className="hearth-panel px-3.5 py-2.5 sm:px-5 sm:py-3 text-xs sm:text-sm font-pixel text-[#fde047] hover:border-[#fbbf24] transition-colors cursor-pointer whitespace-nowrap flex items-center gap-2"
+              className="hearth-panel px-2.5 py-2 sm:px-3 sm:py-2.5 text-[11px] sm:text-xs font-pixel text-[#fde047] hover:border-[#fbbf24] transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5"
             >
-              <Backpack className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+              <Backpack className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span>Bag · {hud.gold}G</span>
             </button>
           )}
-          {hud.zone === 'surface' && !hud.forgeOpen && !hud.furnaceOpen && !hud.gemModalOpen && !hud.backpackOpen && (
-            <>
-              <button
-                type="button"
-                data-testid="hud-gems-btn"
-                tabIndex={-1}
-                title={
-                  gemSystemUnlocked
-                    ? 'Open Gem Infusion Pedestal'
-                    : `View Gem Bag (Merging & Infusion unlock at Depth ${GEM_SYSTEM_UNLOCK_DEPTH})`
-                }
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onOpenGems();
-                }}
-                className={`hearth-panel px-3.5 py-2.5 sm:px-5 sm:py-3 text-xs sm:text-sm font-pixel transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                  gemSystemUnlocked
-                    ? 'text-[#e9d5ff] hover:border-[#c084fc]'
-                    : 'text-[#a78bfa]/75 hover:border-[#c084fc]/60'
-                }`}
-              >
-                {!gemSystemUnlocked && <Lock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
-                <span>Gems{gemSystemUnlocked ? '' : ` · D${GEM_SYSTEM_UNLOCK_DEPTH}`}</span>
-              </button>
-              <button
-                type="button"
-                data-testid="hud-furnace-btn"
-                tabIndex={-1}
-                title={
-                  furnaceUnlocked
-                    ? 'Open Alloy Furnace'
-                    : `Alloy Furnace unlocks at Depth ${FURNACE_UNLOCK_DEPTH}`
-                }
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onOpenFurnace();
-                }}
-                className={`hearth-panel px-3.5 py-2.5 sm:px-5 sm:py-3 text-xs sm:text-sm font-pixel transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                  furnaceUnlocked
-                    ? 'text-[#fdba74] hover:border-[#fb923c]'
-                    : 'text-[#9c9188] opacity-75'
-                }`}
-              >
-                {!furnaceUnlocked && <Lock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
-                <span>Furnace{furnaceUnlocked ? '' : ` · D${FURNACE_UNLOCK_DEPTH}`}</span>
-              </button>
-              <button
-                type="button"
-                data-testid="hud-forge-btn"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onOpenForge();
-                }}
-                className="hearth-panel px-4 py-2.5 sm:px-6 sm:py-3 text-xs sm:text-sm font-pixel text-[#fde68a] hover:border-[#f59e0b] transition-colors cursor-pointer whitespace-nowrap"
-              >
-                Forge
-              </button>
-            </>
-          )}
+          {hud.zone === 'surface' &&
+            !hud.forgeOpen &&
+            !hud.furnaceOpen &&
+            !hud.gemModalOpen &&
+            !hud.backpackOpen &&
+            !hud.raceModalOpen && (
+              <>
+                <button
+                  type="button"
+                  data-testid="hud-races-btn"
+                  tabIndex={-1}
+                  title="Open Race Altar (Roll & Equip up to 3 Races)"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onOpenRaces();
+                  }}
+                  className="hearth-panel px-2.5 py-2 sm:px-3 sm:py-2.5 text-[11px] sm:text-xs font-pixel text-[#f5d0fe] hover:border-[#e879f9] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Races
+                </button>
+                <button
+                  type="button"
+                  data-testid="hud-gems-btn"
+                  tabIndex={-1}
+                  title={
+                    gemSystemUnlocked
+                      ? 'Open Gem Infusion Pedestal'
+                      : `View Gem Bag (Merging & Infusion unlock at Depth ${GEM_SYSTEM_UNLOCK_DEPTH})`
+                  }
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onOpenGems();
+                  }}
+                  className={`hearth-panel px-2.5 py-2 sm:px-3 sm:py-2.5 text-[11px] sm:text-xs font-pixel transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1 ${
+                    gemSystemUnlocked
+                      ? 'text-[#e9d5ff] hover:border-[#c084fc]'
+                      : 'text-[#a78bfa]/75 hover:border-[#c084fc]/60'
+                  }`}
+                >
+                  {!gemSystemUnlocked && <Lock className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />}
+                  <span>Gems{gemSystemUnlocked ? '' : ` · D${GEM_SYSTEM_UNLOCK_DEPTH}`}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="hud-furnace-btn"
+                  tabIndex={-1}
+                  title={
+                    furnaceUnlocked
+                      ? 'Open Alloy Furnace'
+                      : `Alloy Furnace unlocks at Depth ${FURNACE_UNLOCK_DEPTH}`
+                  }
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onOpenFurnace();
+                  }}
+                  className={`hearth-panel px-2.5 py-2 sm:px-3 sm:py-2.5 text-[11px] sm:text-xs font-pixel transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1 ${
+                    furnaceUnlocked
+                      ? 'text-[#fdba74] hover:border-[#fb923c]'
+                      : 'text-[#9c9188] opacity-75'
+                  }`}
+                >
+                  {!furnaceUnlocked && <Lock className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />}
+                  <span>Furnace{furnaceUnlocked ? '' : ` · D${FURNACE_UNLOCK_DEPTH}`}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="hud-forge-btn"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onOpenForge();
+                  }}
+                  className="hearth-panel px-3 py-2 sm:px-4 sm:py-2.5 text-[11px] sm:text-xs font-pixel text-[#fde68a] hover:border-[#f59e0b] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Forge
+                </button>
+              </>
+            )}
           <button
             type="button"
             tabIndex={-1}
@@ -414,9 +434,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               e.currentTarget.blur();
               onToggleMute();
             }}
-            className="hearth-panel w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center text-[#e7ded3] hover:text-[#fde68a] hover:border-[#f59e0b] transition-colors cursor-pointer"
+            className="hearth-panel w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#e7ded3] hover:text-[#fde68a] hover:border-[#f59e0b] transition-colors cursor-pointer"
           >
-            {hud.muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+            {hud.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
           <button
             type="button"
@@ -427,9 +447,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               e.currentTarget.blur();
               onOpenSettings();
             }}
-            className="hearth-panel w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center text-[#e7ded3] hover:text-[#fde68a] hover:border-[#f59e0b] transition-colors cursor-pointer"
+            className="hearth-panel w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#e7ded3] hover:text-[#fde68a] hover:border-[#f59e0b] transition-colors cursor-pointer"
           >
-            <Settings className="w-5 h-5" />
+            <Settings className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -440,9 +460,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               e.currentTarget.blur();
               onPause();
             }}
-            className="hearth-panel w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center text-[#e7ded3] hover:text-[#fde68a] hover:border-[#f59e0b] transition-colors cursor-pointer"
+            className="hearth-panel w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#e7ded3] hover:text-[#fde68a] hover:border-[#f59e0b] transition-colors cursor-pointer"
           >
-            <Pause className="w-5 h-5" />
+            <Pause className="w-4 h-4" />
           </button>
         </div>
       </div>

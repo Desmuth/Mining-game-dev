@@ -142,6 +142,7 @@ export const GAMEPLAY_CHEAT_CODES = new Set([
   'MASTER',
   'MASTERP',
   'CELESTIAL',
+  'RUN',
 ]);
 
 export const ROOM_CODE_WORDS = [

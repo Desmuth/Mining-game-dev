@@ -112,9 +112,11 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
   const [storedResult, setStoredResult] = useState(false);
   const [slowMoActive, setSlowMoActive] = useState(false);
 
-  const anvilLevel = hud.upgrades.anvilLevel;
-  const hammerLevel = hud.upgrades.hammerLevel;
-  const bellowsLevel = hud.upgrades.bellowsLevel;
+  const effUpgrades = hud.effectiveUpgrades ?? hud.upgrades;
+  const anvilLevel = effUpgrades.anvilLevel;
+  const hammerLevel = effUpgrades.hammerLevel;
+  const bellowsLevel = effUpgrades.bellowsLevel;
+  const raceForgeBonus = Math.max(0, anvilLevel - hud.upgrades.anvilLevel);
   const maxSlots = getMaxForgeSlots(anvilLevel);
   const hammerCfg = useMemo(() => getHammerForgiveness(hammerLevel), [hammerLevel]);
   const bellowsCfg = useMemo(() => getBellowsForgiveness(bellowsLevel), [bellowsLevel]);
@@ -849,6 +851,7 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
                       className="font-pixel text-[11px] uppercase tracking-wider text-[#f59e0b]"
                     >
                       Crucible ({selectedIngredients.length}/{maxSlots}) · Anvil Lv.{anvilLevel}
+                      {raceForgeBonus > 0 ? ` (+${raceForgeBonus})` : ''}
                     </span>
                     {selectedIngredients.length > 0 && (
                       <button
@@ -1025,6 +1028,7 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
                   </span>
                   <span className="px-2 py-0.5 border border-[#fb923c]/60 bg-[#241612] font-mono-num text-[10px] text-[#fdba74]">
                     Bellows Lv.{bellowsLevel}
+                    {raceForgeBonus > 0 ? ` (+${raceForgeBonus})` : ''}
                   </span>
                   {autoWhiteHot && (
                     <span
@@ -1327,6 +1331,7 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
               <div className="flex items-center gap-5">
                 <div className="px-2.5 py-1 border border-[#38bdf8]/60 bg-[#0f172a] text-[10px] font-mono-num text-[#bae6fd]">
                   Hammer Lv.{hammerLevel}
+                  {raceForgeBonus > 0 ? ` (+${raceForgeBonus})` : ''}
                 </div>
                 {hud.settings.autoGodHit && (
                   <div

@@ -1184,6 +1184,7 @@ export interface RedeemCodeResult {
   nextPickaxe?: ForgedGearItem;
   nextArmor?: ForgedGearItem;
   isMasterGrant?: boolean;
+  unlockAllRaces?: boolean;
   message: string;
 }
 
@@ -1661,6 +1662,20 @@ export function redeemSecretCode(
       nextEssences: baseEssences + 999,
       nextMaxDepthReached: baseMaxDepth,
       message: 'Code GHOSTY redeemed: +999 Monster Essences added!',
+    };
+  }
+
+  if (code === 'RUN') {
+    return {
+      ok: true,
+      code,
+      nextStash: stash,
+      nextSettings: settings,
+      nextGems: baseGems,
+      nextEssences: baseEssences,
+      nextMaxDepthReached: baseMaxDepth,
+      unlockAllRaces: true,
+      message: 'Code RUN redeemed: Every single race unlocked! Equip up to 3 at the Race Altar!',
     };
   }
 

@@ -9,6 +9,7 @@ import { NeighborModal } from './components/NeighborModal';
 import { PauseModal } from './components/PauseModal';
 import { PvpArena } from './components/PvpArena';
 import { PvpModal } from './components/PvpModal';
+import { RaceModal } from './components/RaceModal';
 import { SaveSlotsModal, type SaveSlotsModalMode } from './components/SaveSlotsModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -35,6 +36,7 @@ import {
   type PvpNetRole,
   type PvpWireMessage,
 } from './game/pvpNet';
+import type { RaceId } from './game/races';
 import type {
   CrucibleIngredient,
   ForgedAlloy,
@@ -459,6 +461,39 @@ export default function App() {
     engineRef.current?.setGemModalOpen(false);
   };
 
+  const handleOpenRaces = () => {
+    engineRef.current?.setRaceModalOpen(true);
+  };
+
+  const handleCloseRaces = () => {
+    engineRef.current?.setRaceModalOpen(false);
+  };
+
+  const handleRollRace = () => {
+    const res = engineRef.current?.rollNewRace();
+    if (!res) {
+      return { ok: false, message: 'Need 50 Monster Essences to roll a race!' };
+    }
+    setHasSave(true);
+    return {
+      ok: true,
+      race: res.race,
+      isNew: res.isNew,
+      message: res.isNew
+        ? `Unlocked ${res.race.name}!`
+        : `Rolled ${res.race.name} (already owned).`,
+    };
+  };
+
+  const handleToggleEquipRace = (raceId: RaceId) => {
+    const res = engineRef.current?.toggleEquipRace(raceId) ?? {
+      ok: false,
+      message: 'Engine not ready.',
+    };
+    if (res.ok) setHasSave(true);
+    return res;
+  };
+
   const handleOpenBackpack = (initialTab: 'inventory' | 'upgrades' = 'inventory') => {
     setBackpackTab(initialTab);
     engineRef.current?.setBackpackOpen(true);
@@ -701,6 +736,7 @@ export default function App() {
           onOpenForge={handleOpenForge}
           onOpenFurnace={handleOpenFurnace}
           onOpenGems={handleOpenGems}
+          onOpenRaces={handleOpenRaces}
           onOpenBackpack={() => handleOpenBackpack('inventory')}
           onOpenSettings={handleOpenSettings}
           onToggleMute={handleToggleMute}
@@ -714,6 +750,7 @@ export default function App() {
         !hud.furnaceOpen &&
         !hud.gemModalOpen &&
         !hud.backpackOpen &&
+        !hud.raceModalOpen &&
         !hud.settingsOpen &&
         !hud.neighborModalOpen && (
           <TutorialOverlay onDismiss={() => engineRef.current?.completeTutorial()} />
@@ -724,6 +761,7 @@ export default function App() {
         !hud.furnaceOpen &&
         !hud.gemModalOpen &&
         !hud.backpackOpen &&
+        !hud.raceModalOpen &&
         !hud.settingsOpen &&
         isTouchDevice && (
         <TouchControls
@@ -757,6 +795,15 @@ export default function App() {
           onFuseGem={handleFuseGem}
           onSwitchToAnvil={handleOpenForge}
           onClose={handleCloseGems}
+        />
+      )}
+
+      {hud.phase === 'playing' && hud.raceModalOpen && (
+        <RaceModal
+          hud={hud}
+          onRollRace={handleRollRace}
+          onToggleEquipRace={handleToggleEquipRace}
+          onClose={handleCloseRaces}
         />
       )}
 

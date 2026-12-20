@@ -1,3 +1,5 @@
+import type { RaceId } from './races';
+
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type ZoneKind = 'surface' | 'cave' | 'dungeon' | 'space' | 'spaceship';
@@ -410,7 +412,8 @@ export interface InteractionPrompt {
     | 'exit_spaceship'
     | 'spaceship_chest'
     | 'enter_secret_dungeon'
-    | 'exit_secret_dungeon';
+    | 'exit_secret_dungeon'
+    | 'race_altar';
   label: string;
   keyHint: string;
 }
@@ -446,10 +449,12 @@ export interface HudSnapshot {
   gold: number;
   backpackGear: ForgedGearItem[];
   upgrades: ForgeUpgrades;
+  effectiveUpgrades?: ForgeUpgrades;
   forgeOpen: boolean;
   furnaceOpen: boolean;
   gemModalOpen: boolean;
   backpackOpen: boolean;
+  raceModalOpen?: boolean;
   settingsOpen: boolean;
   settings: GameSettings;
   muted: boolean;
@@ -485,6 +490,8 @@ export interface HudSnapshot {
   dungeonTotalWaves?: number;
   dungeonCleared?: boolean;
   tutorialSeen?: boolean;
+  ownedRaces?: RaceId[];
+  equippedRaces?: RaceId[];
   amethystOrbCount?: number;
   amethystMaxOrbs?: number;
   equippedPowerLevel?: number;
