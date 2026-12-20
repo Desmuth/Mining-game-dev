@@ -24,10 +24,92 @@ export const CHIMNEY_WORLD_POS = { x: 200, y: 132 };
 export const CHIMNEY_PORTAL_RADIUS = 38;
 
 export const AMETHYST_MAX_ORBS = 8;
-export const AMETHYST_ORB_MAX_HITS = 3;
+export const AMETHYST_ORB_MAX_HITS = 1;
 export const AMETHYST_RING_RADIUS = 56;
 export const AMETHYST_SHRAPNEL_COUNT = 5;
 export const BETA_AMETHYST_SHRAPNEL_COUNT = 7;
+
+export function getAmethystMaxOrbs(level: number): number {
+  const safeLv = Math.max(1, Math.min(5, Math.round(level || 1)));
+  return 2 + safeLv * 2; // Lv1: 4, Lv2: 6, Lv3: 8, Lv4: 10, Lv5: 12
+}
+
+/** Computes a normalized power level for a single equipped gear item. */
+export function computeItemPowerLevel(item: ForgedGearItem | null | undefined): number {
+  if (!item) return 10;
+  let score = 0;
+  if (item.category === 'weapon') {
+    score = (item.damage || 10) * 2.1 + (item.unlockTier || 1) * 8 + (item.qualityPoints || 0) * 0.2;
+    if (item.infusedGem) score += 10 + (item.infusedGem.level || 1) * 5 + (item.infusedGem.evolved ? 12 : 0);
+  } else if (item.category === 'pickaxe') {
+    score = (item.minePower || 10) * 2.0 + (item.unlockTier || 1) * 10 + (item.qualityPoints || 0) * 0.18;
+  } else {
+    score = (item.maxHp || 85) * 0.55 + (item.damageReduction || 0) * 120 + (item.unlockTier || 1) * 7 + (item.maxOxygen || 0) * 0.25;
+  }
+  if (item.isCelestial) score *= 1.25;
+  else if (item.isCosmic) score *= 1.12;
+  if (item.isMaster) score *= 1.2;
+  return Math.max(1, Math.round(score));
+}
+
+/** Average power level across equipped weapon, pickaxe, and armor. */
+export function computeEquippedPowerLevel(
+  weapon: ForgedGearItem | null | undefined,
+  pickaxe: ForgedGearItem | null | undefined,
+  armor: ForgedGearItem | null | undefined,
+): number {
+  const wp = computeItemPowerLevel(weapon);
+  const pp = computeItemPowerLevel(pickaxe);
+  const ap = computeItemPowerLevel(armor);
+  return Math.max(1, Math.round((wp + pp + ap) / 3));
+}
+
+/** Computes Space enemy stat multiplier from average equipped gear power level and chunk distance. */
+export function getSpaceDifficultyMult(
+  powerLevel: number,
+  distFromOrigin = 0,
+): { hpMult: number; dmgMult: number } {
+  // Baseline starter/early gear is ~45-60 power; endgame/celestial gear reaches ~180-400+
+  const gearDelta = Math.max(0, powerLevel - 50);
+  const hpMult = Number(
+    (0.85 + gearDelta * 0.014 + Math.min(1.6, distFromOrigin * 0.11)).toFixed(3),
+  );
+  const dmgMult = Number(
+    (0.85 + gearDelta * 0.0045 + Math.min(0.65, distFromOrigin * 0.06)).toFixed(3),
+  );
+  return { hpMult: Math.max(0.75, hpMult), dmgMult: Math.max(0.75, dmgMult) };
+}
+
+/**
+ * Rolls a chance to recover one item thrown into the atmosphere (`orbitGear`)
+ * upgraded with the Celestial trait (+50% all stats). Prefers weapons when available.
+ */
+export function rollCelestialOrbitDrop(
+  orbitGear: readonly ForgedGearItem[],
+  rng: () => number = Math.random,
+  chance = 0.4,
+): { droppedItem: ForgedGearItem | null; nextOrbitGear: ForgedGearItem[] } {
+  if (!orbitGear || orbitGear.length === 0) {
+    return { droppedItem: null, nextOrbitGear: [] };
+  }
+  if (rng() >= chance) {
+    return { droppedItem: null, nextOrbitGear: [...orbitGear] };
+  }
+  const weaponIndices: number[] = [];
+  for (let i = 0; i < orbitGear.length; i++) {
+    if (orbitGear[i].category === 'weapon') weaponIndices.push(i);
+  }
+  const chosenIdx =
+    weaponIndices.length > 0
+      ? weaponIndices[Math.floor(rng() * weaponIndices.length)]
+      : Math.floor(rng() * orbitGear.length);
+  const picked = orbitGear[chosenIdx];
+  const nextOrbitGear = orbitGear.filter((_, i) => i !== chosenIdx);
+  return {
+    droppedItem: makeCelestialGear(picked),
+    nextOrbitGear,
+  };
+}
 
 export const SPACESHIP_ROOM_COLS = 24;
 export const SPACESHIP_ROOM_ROWS = 16;
@@ -434,15 +516,7 @@ export function generateSpaceChunk(
     };
   }
 
-  // Tiny chance (~4%) for a Celestial thrown-out gear relic to drift through this chunk
-  const hasCelestialRelicSlot = !isLanding && rng() < 0.04;
-  const relicPos = hasCelestialRelicSlot
-    ? {
-        x: originX + 120 + rng() * (SPACE_CHUNK_SIZE - 240),
-        y: originY + 120 + rng() * (SPACE_CHUNK_SIZE - 240),
-      }
-    : null;
-
+  // Celestial thrown-out gear now drops exclusively from Space Bosses and Alien Spaceship clears.
   return {
     cx,
     cy,
@@ -450,8 +524,8 @@ export function generateSpaceChunk(
     asteroids,
     enemies,
     spaceship,
-    hasCelestialRelicSlot,
-    relicPos,
+    hasCelestialRelicSlot: false,
+    relicPos: null,
   };
 }
 
@@ -465,14 +539,17 @@ export function addAmethystOrbs(
   evolved: boolean,
   nextId: () => number,
   rng: () => number = Math.random,
+  maxOrbs = AMETHYST_MAX_ORBS,
 ): AmethystOrb[] {
+  const cap = Math.max(1, Math.round(maxOrbs));
   const countToAdd = evolved ? 2 : 1;
   const next = orbs.map((o) => ({ ...o }));
   for (let i = 0; i < countToAdd; i++) {
-    if (next.length >= AMETHYST_MAX_ORBS) {
+    if (next.length >= cap) {
       // Refresh the most damaged orb if already at cap so kills always feel rewarding
       const mostDamaged = next.reduce((a, b) => (a.hits >= b.hits ? a : b));
       mostDamaged.hits = 0;
+      mostDamaged.maxHits = AMETHYST_ORB_MAX_HITS;
       mostDamaged.isStar = evolved;
       mostDamaged.kind = evolved ? 'star' : rng() < 0.5 ? 'scrap' : 'meteor';
       continue;

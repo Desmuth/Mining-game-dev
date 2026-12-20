@@ -49,14 +49,28 @@ export const ROLL_DURATION = 0.28;
 export const ROLL_IFRAMES = 0.36;
 export const ROLL_SPEED = 365;
 export const WEAPON_ABILITY_COOLDOWN = 5;
+export const FORTUNE_DURATION = 12;
+export const FORTUNE_COOLDOWN = 18;
+export const FORTUNE_DROP_MULTIPLIER = 2.5;
 export const MAX_ARMOR_DR = 0.55;
 export const COSMIC_STAT_MULT = 1.2;
 export const SPARKLING_ORE_CHANCE = 0.03;
 export const SPARKLING_ORE_GEM_CHANCE = 0.7;
-export const ONYX_GRAVITY_LOCK_SECONDS = 0.55;
+export const ONYX_GRAVITY_LOCK_SECONDS = 0;
+export const ONYX_PULL_DURATION = 0.38;
 export const ONYX_PULL_RADIUS = 138;
 export const ZETA_ONYX_PULL_RADIUS = 165;
 export const ZETA_ONYX_IMPLOSION_RADIUS = 122;
+
+export function getAbilityCooldownForItem(
+  item: ForgedGearItem | null | undefined,
+  baseCooldown = WEAPON_ABILITY_COOLDOWN,
+): number {
+  if (!item) return baseCooldown;
+  if (item.isMaster) return 0;
+  if (item.isCelestial) return Number((baseCooldown * 0.5).toFixed(2));
+  return baseCooldown;
+}
 
 export const WEAPON_ORDER: WeaponType[] = ['sword', 'greataxe', 'katana', 'dagger'];
 
@@ -245,11 +259,11 @@ export function getHammerForgiveness(hammerLevel: number): {
     level,
     zoneScale,
     speedScale,
-    godAbs: Math.min(0.11, Number((0.04 * zoneScale).toFixed(4))),
-    perfectAbs: Math.min(0.27, Number((0.12 * zoneScale).toFixed(4))),
-    greatAbs: Math.min(0.5, Number((0.25 * zoneScale).toFixed(4))),
-    goodAbs: Math.min(0.78, Number((0.44 * zoneScale).toFixed(4))),
-    okAbs: Math.min(0.94, Number((0.68 * zoneScale).toFixed(4))),
+    godAbs: Math.min(0.055, Number((0.02 * zoneScale).toFixed(4))),
+    perfectAbs: Math.min(0.15, Number((0.065 * zoneScale).toFixed(4))),
+    greatAbs: Math.min(0.42, Number((0.2 * zoneScale).toFixed(4))),
+    goodAbs: Math.min(0.72, Number((0.4 * zoneScale).toFixed(4))),
+    okAbs: Math.min(0.92, Number((0.66 * zoneScale).toFixed(4))),
   };
 }
 
@@ -1195,7 +1209,7 @@ export function createMasterWeapon(
       : Math.max(1, Math.round((base.damage / baseCfg.damageMult) * targetCfg.damageMult));
 
   const cleanMat =
-    (base.materialName || 'Forged').replace(/^(Master|Cosmic)\s+/gi, '').trim() || 'Forged';
+    (base.materialName || 'Forged').replace(/^(Master|Cosmic|Celestial)\s+/gi, '').trim() || 'Forged';
   const maxDur = getGearMaxDurability(base);
 
   return {
@@ -1204,12 +1218,105 @@ export function createMasterWeapon(
     category: 'weapon',
     weaponType: targetType,
     name: `Master ${cleanMat} ${targetCfg.noun}`,
-    qualityLabel: base.isCosmic ? 'Master · Cosmic' : 'Master',
+    qualityLabel: base.isCelestial ? 'Master · Celestial' : base.isCosmic ? 'Master · Cosmic' : 'Master',
     isStarter: false,
     isMaster: true,
     damage: scaledDamage,
     range: targetCfg.range,
     cooldown: targetCfg.cooldown,
+    durability: maxDur,
+    maxDurability: maxDur,
+  };
+}
+
+/**
+ * Code MASTER: Hybrid Sword based on your best weapon with:
+ * - Range, arc, and damage of a Great Axe
+ * - Attack speed/swing duration/cooldown of a Dagger
+ * - Blink Slash ability of a Katana
+ * - Master trait (0 ability CD + 0 roll CD)
+ */
+export function createHybridMasterSword(
+  equippedWeapon?: ForgedGearItem,
+  backpackGear: readonly ForgedGearItem[] = [],
+): ForgedGearItem {
+  const candidates: ForgedGearItem[] = [];
+  if (equippedWeapon && equippedWeapon.category === 'weapon') candidates.push(equippedWeapon);
+  for (const item of backpackGear) {
+    if (item && item.category === 'weapon') candidates.push(item);
+  }
+  const best =
+    candidates.length > 0
+      ? [...candidates].sort((a, b) => {
+          if (b.damage !== a.damage) return b.damage - a.damage;
+          return (b.qualityPoints ?? 0) - (a.qualityPoints ?? 0);
+        })[0]
+      : computeForgedItem('weapon', ['iron'], 40, [], 'sword');
+
+  const bestType = getWeaponType(best);
+  const bestCfg = WEAPON_TYPE_STATS[bestType];
+  const axeCfg = WEAPON_TYPE_STATS.greataxe;
+  const daggerCfg = WEAPON_TYPE_STATS.dagger;
+  const axeDamage = Math.max(
+    best.damage,
+    Math.round((best.damage / bestCfg.damageMult) * axeCfg.damageMult),
+  );
+  const cleanMat =
+    (best.materialName || 'Forged').replace(/^(Master|Cosmic|Celestial)\s+/gi, '').trim() || 'Forged';
+  const maxDur = getGearMaxDurability(best);
+
+  return {
+    ...best,
+    id: `master_hybrid_${Date.now()}_${Math.floor(Math.random() * 100000)}`,
+    category: 'weapon',
+    weaponType: 'sword',
+    abilityWeaponType: 'katana',
+    customArcHalf: axeCfg.arcHalf,
+    customSwingDuration: daggerCfg.swingDuration,
+    name: `Master ${cleanMat} Omniblade`,
+    qualityLabel: 'Master · Hybrid',
+    isStarter: false,
+    isMaster: true,
+    damage: axeDamage,
+    range: axeCfg.range,
+    cooldown: daggerCfg.cooldown,
+    durability: maxDur,
+    maxDurability: maxDur,
+  };
+}
+
+/**
+ * Code MASTERP: Copy of your best pickaxe with Master trait (0 Fortune CD) and 10x ore drop rate.
+ */
+export function createMasterPickaxe(
+  equippedPickaxe?: ForgedGearItem,
+  backpackGear: readonly ForgedGearItem[] = [],
+): ForgedGearItem {
+  const candidates: ForgedGearItem[] = [];
+  if (equippedPickaxe && equippedPickaxe.category === 'pickaxe') candidates.push(equippedPickaxe);
+  for (const item of backpackGear) {
+    if (item && item.category === 'pickaxe') candidates.push(item);
+  }
+  const best =
+    candidates.length > 0
+      ? [...candidates].sort((a, b) => {
+          if (b.minePower !== a.minePower) return b.minePower - a.minePower;
+          return (b.unlockTier ?? 1) - (a.unlockTier ?? 1);
+        })[0]
+      : computeForgedItem('pickaxe', ['iron'], 40, []);
+  const cleanMat =
+    (best.materialName || 'Forged').replace(/^(Master|Cosmic|Celestial)\s+/gi, '').trim() || 'Forged';
+  const maxDur = Math.max(getGearMaxDurability(best), 180);
+
+  return {
+    ...best,
+    id: `master_pick_${Date.now()}_${Math.floor(Math.random() * 100000)}`,
+    category: 'pickaxe',
+    name: `Master ${cleanMat} Pickaxe`,
+    qualityLabel: 'Master · 10×',
+    isStarter: false,
+    isMaster: true,
+    dropRateMult: 10,
     durability: maxDur,
     maxDurability: maxDur,
   };
@@ -1410,6 +1517,101 @@ export function redeemSecretCode(
     };
   }
 
+  const upgradeToCelestial = (item: ForgedGearItem): ForgedGearItem => {
+    if (item.isCelestial) return { ...item };
+    const prevMult = item.isCosmic ? COSMIC_STAT_MULT : 1;
+    const scale = (v: number | undefined): number =>
+      !v || v <= 0 ? 0 : Math.round((v / prevMult) * 1.5);
+    const baseName = item.name.replace(/^(?:Cosmic|Celestial)\s+/i, '').trim() || 'Relic';
+    const maxDur = Math.max(Math.round(item.maxDurability ?? 120), 180);
+    const baseDr = item.category === 'armor' ? Math.max(0, item.damageReduction ?? 0.06) : 0;
+    const nextDr =
+      item.category === 'armor'
+        ? Math.min(0.78, Number(((baseDr / prevMult) * 1.5).toFixed(3)))
+        : 0;
+    const nextLight =
+      item.category === 'armor'
+        ? Math.min(450, Math.round((Math.max(item.lightRadius, 150) / prevMult) * 1.5))
+        : item.lightRadius;
+    const nextMaxOxygen =
+      item.isSpaceArmor && item.maxOxygen
+        ? Math.max(15, Math.round((item.maxOxygen / prevMult) * 1.5))
+        : item.maxOxygen;
+    const nextMineCooldown =
+      item.category === 'pickaxe'
+        ? Math.max(0.11, Number(((item.mineCooldown * prevMult) / 1.5).toFixed(3)))
+        : item.mineCooldown;
+    return {
+      ...item,
+      name: `Celestial ${baseName}`,
+      qualityLabel: 'Celestial',
+      isStarter: false,
+      isCosmic: true,
+      isCelestial: true,
+      durability: maxDur,
+      maxDurability: maxDur,
+      damage: item.category === 'weapon' ? scale(item.damage) : item.damage,
+      minePower: item.category === 'pickaxe' ? scale(item.minePower) : item.minePower,
+      mineCooldown: nextMineCooldown,
+      maxHp: item.category === 'armor' ? scale(item.maxHp) : item.maxHp,
+      damageReduction: nextDr,
+      lightRadius: nextLight,
+      ...(nextMaxOxygen !== undefined ? { maxOxygen: nextMaxOxygen } : {}),
+    };
+  };
+
+  if (code === 'CELESTIAL') {
+    const nextWeapon = context.weapon ? upgradeToCelestial(context.weapon) : undefined;
+    const nextPickaxe = context.pickaxe ? upgradeToCelestial(context.pickaxe) : undefined;
+    const nextArmor = context.armor ? upgradeToCelestial(context.armor) : undefined;
+    return {
+      ok: true,
+      code,
+      nextStash: stash,
+      nextSettings: settings,
+      nextGems: baseGems,
+      nextEssences: baseEssences,
+      nextMaxDepthReached: baseMaxDepth,
+      nextWeapon,
+      nextPickaxe,
+      nextArmor,
+      message:
+        'Code CELESTIAL activated: All equipped gear ascended to Celestial (+50% stats, halved ability CD, Unbreakable)!',
+    };
+  }
+
+  if (code === 'MASTER') {
+    const masterSword = createHybridMasterSword(context.weapon, context.backpackGear);
+    return {
+      ok: true,
+      code,
+      nextStash: stash,
+      nextSettings: settings,
+      nextGems: baseGems,
+      nextEssences: baseEssences,
+      nextMaxDepthReached: baseMaxDepth,
+      nextWeapon: masterSword,
+      isMasterGrant: true,
+      message: `Code MASTER redeemed: Forged ${masterSword.name} (Great Axe dmg/range · Dagger speed · Katana blink · ZERO cooldowns)!`,
+    };
+  }
+
+  if (code === 'MASTERP') {
+    const masterPick = createMasterPickaxe(context.pickaxe, context.backpackGear);
+    return {
+      ok: true,
+      code,
+      nextStash: stash,
+      nextSettings: settings,
+      nextGems: baseGems,
+      nextEssences: baseEssences,
+      nextMaxDepthReached: baseMaxDepth,
+      nextPickaxe: masterPick,
+      isMasterGrant: true,
+      message: `Code MASTERP redeemed: Forged ${masterPick.name} (10× ore drops · ZERO Fortune cooldown)!`,
+    };
+  }
+
   const MASTER_CODE_MAP: Record<string, WeaponType> = {
     MASTERS: 'sword',
     MASTERG: 'greataxe',
@@ -1430,7 +1632,7 @@ export function redeemSecretCode(
       nextMaxDepthReached: baseMaxDepth,
       nextWeapon: masterWeapon,
       isMasterGrant: true,
-      message: `Code ${code} redeemed: Forged ${masterWeapon.name} (Master ${label} · ZERO ability cooldown)!`,
+      message: `Code ${code} redeemed: Forged ${masterWeapon.name} (Master ${label} · ZERO ability & roll cooldown)!`,
     };
   }
 
@@ -1913,21 +2115,37 @@ export function rollPickaxeOreDropAmount(
   baseAmount: number,
   pickaxe: ForgedGearItem,
   rng: () => number = Math.random,
+  fortuneActive = false,
 ): number {
   const safeBase = Math.max(0, Math.round(baseAmount));
   if (safeBase === 0) return 0;
   const bonusRate = getPickaxeOreDropRateBonus(pickaxe);
-  if (bonusRate <= 0) return safeBase;
 
-  const guaranteedPerOre = Math.floor(bonusRate);
-  const extraChance = bonusRate - guaranteedPerOre;
-  let total = safeBase + safeBase * guaranteedPerOre;
-  for (let i = 0; i < safeBase; i++) {
-    if (rng() < extraChance) {
-      total += 1;
+  let total = safeBase;
+  if (bonusRate > 0) {
+    const guaranteedPerOre = Math.floor(bonusRate);
+    const extraChance = bonusRate - guaranteedPerOre;
+    total = safeBase + safeBase * guaranteedPerOre;
+    for (let i = 0; i < safeBase; i++) {
+      if (rng() < extraChance) {
+        total += 1;
+      }
     }
   }
-  return total;
+
+  // MASTERP pickaxe gives 10x drop rate
+  if (pickaxe.dropRateMult && pickaxe.dropRateMult > 1) {
+    total = Math.round(total * pickaxe.dropRateMult);
+  }
+
+  // Active Fortune pickaxe ability boosts ore drops further (~2.5x)
+  if (fortuneActive) {
+    const scaled = total * FORTUNE_DROP_MULTIPLIER;
+    const whole = Math.floor(scaled);
+    total = whole + (rng() < scaled - whole ? 1 : 0);
+  }
+
+  return Math.max(1, total);
 }
 
 export function getRockGemDropChance(depth: number): number {
@@ -2966,7 +3184,7 @@ export function generateCaveFloor(depth: number, seed: number): GeneratedCave {
   };
 }
 
-export const NEIGHBOR_SPAWN_CHANCE_ON_RETURN = 0.48;
+export const NEIGHBOR_SPAWN_CHANCE_ON_RETURN = 0.85;
 
 const NEIGHBOR_PERSONAS: Array<{
   name: string;

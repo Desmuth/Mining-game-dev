@@ -133,6 +133,9 @@ export interface ForgedGearItem {
   isSpaceArmor?: boolean;
   // Weapon stats
   weaponType?: WeaponType;
+  abilityWeaponType?: WeaponType;
+  customArcHalf?: number;
+  customSwingDuration?: number;
   damage: number;
   range: number;
   knockback: number;
@@ -140,6 +143,7 @@ export interface ForgedGearItem {
   // Pickaxe stats
   minePower: number;
   mineCooldown: number;
+  dropRateMult?: number;
   // Armor stats
   maxHp: number;
   lightRadius: number;
@@ -271,6 +275,9 @@ export interface Enemy {
   chillTimer?: number;
   freezeTimer?: number;
   gravityLockTimer?: number;
+  pullTargetX?: number;
+  pullTargetY?: number;
+  pullTimer?: number;
   dotTickAccum?: number;
   damageReduction?: number;
   isBoss?: boolean;
@@ -452,6 +459,9 @@ export interface HudSnapshot {
   rollMaxCooldown?: number;
   abilityCooldown?: number;
   abilityMaxCooldown?: number;
+  fortuneTimer?: number;
+  fortuneCooldown?: number;
+  fortuneMaxCooldown?: number;
   neighborModalOpen?: boolean;
   activeNeighbor?: NeighborRequest | null;
   saveSlots?: SaveSlotSummary[];
@@ -465,5 +475,8 @@ export interface HudSnapshot {
   spaceshipTotalWaves?: number;
   spaceshipCleared?: boolean;
   amethystOrbCount?: number;
+  amethystMaxOrbs?: number;
+  equippedPowerLevel?: number;
+  spaceDifficultyMult?: number;
   stats: RunStats;
 }

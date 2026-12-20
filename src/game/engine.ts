@@ -19,6 +19,7 @@ import {
   getLevelInRegion,
 } from './data';
 import {
+  AMETHYST_ORB_MAX_HITS,
   AMETHYST_RING_RADIUS,
   CHIMNEY_PORTAL_RADIUS,
   CHIMNEY_WORLD_POS,
@@ -28,13 +29,17 @@ import {
   SPACE_CHUNK_SIZE,
   SPACE_ENEMY_POOL,
   addAmethystOrbs,
+  computeEquippedPowerLevel,
   generateSpaceChunk,
+  getAmethystMaxOrbs,
   getAmethystOrbWorldPos,
   getSpaceChunkKey,
+  getSpaceDifficultyMult,
   hasAnyCosmicGearEquipped,
   hitAmethystOrb,
   isCosmicOrCelestial,
   makeCelestialGear,
+  rollCelestialOrbitDrop,
   rollSpaceGemLevel,
   rollSpaceGemType,
   stepOxygenDrain,
@@ -44,12 +49,14 @@ import {
 } from './spaceLogic';
 import {
   DEFAULT_FORGE_UPGRADES,
+  FORTUNE_COOLDOWN,
+  FORTUNE_DURATION,
   FURNACE_UNLOCK_DEPTH,
   GEM_SYSTEM_UNLOCK_DEPTH,
   MAX_SAVE_SLOTS,
   MAX_STATION_UPGRADE_LEVEL,
   NEIGHBOR_SPAWN_CHANCE_ON_RETURN,
-  ONYX_GRAVITY_LOCK_SECONDS,
+  ONYX_PULL_DURATION,
   ONYX_PULL_RADIUS,
   ROLL_COOLDOWN,
   ROLL_DURATION,
@@ -60,6 +67,7 @@ import {
   WEAPON_TYPE_STATS,
   ZETA_ONYX_IMPLOSION_RADIUS,
   ZETA_ONYX_PULL_RADIUS,
+  getAbilityCooldownForItem,
   applyCaveDefeat,
   applyCaveTreasureDefeat,
   applyEnemyDamageReduction,
@@ -256,13 +264,14 @@ export class GameEngine {
   private backpackOpen = false;
   private neighborModalOpen = false;
   private activeNeighbor: NeighborRequest | null = null;
-  private neighborSpawnTimer = 22;
+  private neighborSpawnTimer = 7;
   private cheatCodesUsed: string[] = [];
   private settingsOpen = false;
 
   // Space dimension, Oxygen, Alien Spaceship dungeon & Amethyst orbiting ring
   private spaceUnlocked = false;
   private lastDeathWasSpace = false;
+  private spaceWorldSeed = 7731;
   private oxygen = 0;
   private maxOxygen = 0;
   private spaceChunkIds = new Set<string>();
@@ -279,6 +288,7 @@ export class GameEngine {
   private spaceStarSeeds: Array<{ x: number; y: number; s: number; c: string; p: number }> = [];
   private amethystOrbs: AmethystOrb[] = [];
   private amethystShrapnels: AmethystShrapnel[] = [];
+  private pendingAmethystOrbSpawns: Array<{ evolved: boolean; framesLeft: number }> = [];
   private spaceAsteroidMeta = new Map<
     number,
     { seed: number; radius: number; oreId: OreId; variant: boolean; exclusive: boolean; spaceId: string }
@@ -322,6 +332,8 @@ export class GameEngine {
   private rollDirX = 1;
   private rollDirY = 0;
   private abilityCooldown = 0;
+  private fortuneTimer = 0;
+  private fortuneCooldown = 0;
   private dashTimer = 0;
   private dashDirX = 1;
   private dashDirY = 0;
@@ -1082,7 +1094,7 @@ export class GameEngine {
     const name = this.activeNeighbor.neighborName;
     this.activeNeighbor = null;
     this.neighborModalOpen = false;
-    this.neighborSpawnTimer = 28;
+    this.neighborSpawnTimer = 8;
     this.showToast(`${name} waved goodbye over the fence.`);
     this.saveToStorage();
     this.hudDirty = true;
@@ -1162,7 +1174,7 @@ export class GameEngine {
     const message = `${req.neighborName} traded ${rewardLabel} for your ${targetItem.name}!`;
     this.activeNeighbor = null;
     this.neighborModalOpen = false;
-    this.neighborSpawnTimer = 26;
+    this.neighborSpawnTimer = 8;
     this.showToast(message);
     this.saveToStorage();
     this.hudDirty = true;
@@ -1309,9 +1321,19 @@ export class GameEngine {
         if (res.isMasterGrant) {
           this.activeTool = 'weapon';
           this.abilityCooldown = 0;
+          this.rollCooldown = 0;
         }
       }
-      if (res.nextPickaxe) this.pickaxe = this.normalizeGearItem(res.nextPickaxe);
+      if (res.nextPickaxe) {
+        if (res.isMasterGrant && this.pickaxe && this.pickaxe.id !== res.nextPickaxe.id) {
+          this.backpackGear = [this.pickaxe, ...this.backpackGear];
+        }
+        this.pickaxe = this.normalizeGearItem(res.nextPickaxe);
+        if (res.isMasterGrant) {
+          this.activeTool = 'pickaxe';
+          this.fortuneCooldown = 0;
+        }
+      }
       if (res.nextArmor) {
         this.armor = this.normalizeGearItem(res.nextArmor);
         this.maxHp = this.armor.maxHp || 100;
@@ -1349,6 +1371,12 @@ export class GameEngine {
         this.addTrauma(0.28);
         this.saveToStorage();
         this.showToast('COSMIC: Equipped gear infused (+20% all stats, Unbreakable)!');
+      } else if (res.code === 'CELESTIAL') {
+        sound.playCosmicChime();
+        this.spawnBurst(this.px, this.py, 36, '#67e8f9', '#fef08a');
+        this.addTrauma(0.32);
+        this.saveToStorage();
+        this.showToast('CELESTIAL: All equipped gear ascended (+50% stats, halved ability CD)!');
       } else if (res.code === 'GRAVITY') {
         sound.playCosmicChime();
         this.saveSettings();
@@ -1371,12 +1399,24 @@ export class GameEngine {
         sound.playPickup();
         this.saveToStorage();
         this.showToast('GHOSTY: +999 Monster Essences!');
+      } else if (res.code === 'MASTERP' && res.nextPickaxe) {
+        sound.playCosmicChime();
+        this.spawnBurst(this.px, this.py, 28, '#facc15', '#4ade80');
+        this.addTrauma(0.28);
+        this.saveToStorage();
+        this.showToast(`MASTERP: ${res.nextPickaxe.name} (10× ore drops & ZERO Fortune CD)!`);
+      } else if (res.code === 'MASTER' && res.nextWeapon) {
+        sound.playCosmicChime();
+        this.spawnBurst(this.px, this.py, 32, '#facc15', '#c084fc');
+        this.addTrauma(0.32);
+        this.saveToStorage();
+        this.showToast(`MASTER: ${res.nextWeapon.name} (Axe dmg/range · Dagger speed · Katana blink)!`);
       } else if (res.isMasterGrant && res.nextWeapon) {
         sound.playCosmicChime();
         this.spawnBurst(this.px, this.py, 26, '#facc15', '#fef9c3');
         this.addTrauma(0.28);
         this.saveToStorage();
-        this.showToast(`${res.code}: ${res.nextWeapon.name} (ZERO ability cooldown)!`);
+        this.showToast(`${res.code}: ${res.nextWeapon.name} (ZERO ability & roll cooldown)!`);
       }
 
       this.hudDirty = true;
@@ -1803,7 +1843,7 @@ export class GameEngine {
     this.landedCosmicPickups = [];
     this.activeNeighbor = null;
     this.neighborModalOpen = false;
-    this.neighborSpawnTimer = 18;
+    this.neighborSpawnTimer = 6;
     this.upgrades = DEFAULT_FORGE_UPGRADES();
     this.defeatedBossDepths = [];
     this.cheatCodesUsed = [];
@@ -1820,6 +1860,9 @@ export class GameEngine {
     this.spaceRelics = [];
     this.amethystOrbs = [];
     this.amethystShrapnels = [];
+    this.pendingAmethystOrbSpawns = [];
+    this.fortuneTimer = 0;
+    this.fortuneCooldown = 0;
     this.spaceAsteroidMeta.clear();
     this.spaceEnemyIdMap.clear();
     this.weapon = { ...STARTER_WEAPON };
@@ -1903,6 +1946,14 @@ export class GameEngine {
   }
 
   private enterSpace(spawnAt?: { x: number; y: number }): void {
+    // Every fresh trip into Space from the surface regenerates a brand-new world!
+    if (!spawnAt) {
+      this.spaceWorldSeed = Math.floor(Math.random() * 2_000_000_000) + 1;
+      this.spaceMinedAsteroidIds.clear();
+      this.spaceKilledEnemyIds.clear();
+      this.spaceClearedShipKeys.clear();
+      this.spaceCollectedRelicKeys.clear();
+    }
     this.initSpaceStars();
     this.zone = 'space';
     this.caveGrid = null;
@@ -1916,6 +1967,7 @@ export class GameEngine {
     this.boomerangDaggers = [];
     this.blinkSlashFx = [];
     this.amethystShrapnels = [];
+    this.pendingAmethystOrbSpawns = [];
     this.spaceChunkIds.clear();
     this.spaceShips = [];
     this.spaceRelics = [];
@@ -1948,7 +2000,8 @@ export class GameEngine {
     if (this.maxOxygen <= 0) {
       this.showToast('NO SPACE ARMOR! Vacuum suffocation in 3 seconds...');
     } else {
-      this.showToast(`Entered Deep Space · O₂ ${Math.round(this.oxygen)}s`);
+      const pwr = computeEquippedPowerLevel(this.weapon, this.pickaxe, this.armor);
+      this.showToast(`New Deep Space Sector · Power ${pwr} · O₂ ${Math.round(this.oxygen)}s`);
     }
     this.hudDirty = true;
     this.pushHud(true);
@@ -1959,6 +2012,7 @@ export class GameEngine {
     const centerCx = Math.floor(this.px / SPACE_CHUNK_SIZE);
     const centerCy = Math.floor(this.py / SPACE_CHUNK_SIZE);
     const activeKeys = new Set<string>();
+    const powerLevel = computeEquippedPowerLevel(this.weapon, this.pickaxe, this.armor);
 
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
@@ -1970,7 +2024,7 @@ export class GameEngine {
         if (this.spaceChunkIds.has(key)) continue;
         this.spaceChunkIds.add(key);
 
-        const bp = generateSpaceChunk(cx, cy);
+        const bp = generateSpaceChunk(cx, cy, this.spaceWorldSeed);
 
         // Asteroids
         for (const ast of bp.asteroids) {
@@ -2005,13 +2059,13 @@ export class GameEngine {
           });
         }
 
-        // Aliens & occasional Space Boss
+        // Aliens & occasional Space Boss (scaled by equipped gear power level + distance)
+        const diff = getSpaceDifficultyMult(powerLevel, Math.hypot(cx, cy));
         for (const sp of bp.enemies) {
           if (this.spaceKilledEnemyIds.has(sp.id)) continue;
           const cfg = ENEMY_CONFIGS[sp.kind];
           const eid = this.nextEntityId++;
-          const distScale = 1 + Math.min(2.2, Math.hypot(cx, cy) * 0.14);
-          const hp = Math.round(cfg.maxHp * distScale * (sp.isBoss ? 1.15 : 1));
+          const hp = Math.round(cfg.maxHp * diff.hpMult * (sp.isBoss ? 1.25 : 1));
           this.enemies.push({
             id: eid,
             kind: sp.kind,
@@ -2027,7 +2081,7 @@ export class GameEngine {
             radius: sp.isBoss ? 24 : 13,
             hp,
             maxHp: hp,
-            damage: Math.round(cfg.damage * (1 + Math.min(0.8, Math.hypot(cx, cy) * 0.08))),
+            damage: Math.max(2, Math.round(cfg.damage * diff.dmgMult)),
             speed: cfg.speed,
             state: 'move',
             stateTimer: 0.4 + Math.random() * 0.8,
@@ -2045,23 +2099,6 @@ export class GameEngine {
         // Alien Spaceship mini-dungeon dock
         if (bp.spaceship && !this.spaceShips.some((s) => s.key === bp.spaceship!.key)) {
           this.spaceShips.push(bp.spaceship);
-        }
-
-        // Tiny chance to spot thrown-out gear (orbitGear) shimmering as Celestial!
-        if (
-          bp.hasCelestialRelicSlot &&
-          bp.relicPos &&
-          this.orbitGear.length > 0 &&
-          !this.spaceCollectedRelicKeys.has(bp.key) &&
-          !this.spaceRelics.some((r) => r.key === bp.key)
-        ) {
-          const picked = this.orbitGear[Math.floor(Math.random() * this.orbitGear.length)];
-          this.spaceRelics.push({
-            key: bp.key,
-            x: bp.relicPos.x,
-            y: bp.relicPos.y,
-            item: makeCelestialGear(picked),
-          });
         }
       }
     }
@@ -2081,9 +2118,7 @@ export class GameEngine {
     this.spaceShips = this.spaceShips.filter(
       (s) => Math.hypot(s.x - this.px, s.y - this.py) <= maxDist * 1.15,
     );
-    this.spaceRelics = this.spaceRelics.filter(
-      (r) => Math.hypot(r.x - this.px, r.y - this.py) <= maxDist * 1.15,
-    );
+    this.spaceRelics = [];
     for (const k of Array.from(this.spaceChunkIds)) {
       if (!activeKeys.has(k)) this.spaceChunkIds.delete(k);
     }
@@ -2151,6 +2186,8 @@ export class GameEngine {
     const w = SPACESHIP_ROOM_COLS * TILE_SIZE;
     const h = SPACESHIP_ROOM_ROWS * TILE_SIZE;
     const count = wave === SPACESHIP_TOTAL_WAVES ? 4 : 4 + wave;
+    const powerLevel = computeEquippedPowerLevel(this.weapon, this.pickaxe, this.armor);
+    const diff = getSpaceDifficultyMult(powerLevel, wave * 0.8);
     for (let i = 0; i < count; i++) {
       const kind =
         wave === SPACESHIP_TOTAL_WAVES && i === 0
@@ -2160,7 +2197,7 @@ export class GameEngine {
       const cfg = ENEMY_CONFIGS[kind];
       const ex = TILE_SIZE * 3 + ((i + 0.5) / count) * (w - TILE_SIZE * 6);
       const ey = TILE_SIZE * (3 + (i % 2) * 2.2);
-      const hp = Math.round(cfg.maxHp * (isBoss ? 1.05 : 1 + wave * 0.16));
+      const hp = Math.round(cfg.maxHp * diff.hpMult * (isBoss ? 1.15 : 1 + wave * 0.14));
       this.enemies.push({
         id: this.nextEntityId++,
         kind,
@@ -2176,7 +2213,7 @@ export class GameEngine {
         radius: isBoss ? 24 : 13,
         hp,
         maxHp: hp,
-        damage: Math.round(cfg.damage * (1 + wave * 0.08)),
+        damage: Math.max(2, Math.round(cfg.damage * diff.dmgMult * (1 + wave * 0.06))),
         speed: cfg.speed,
         state: 'move',
         stateTimer: 0.4,
@@ -2775,6 +2812,14 @@ export class GameEngine {
     if (this.rollCooldown > 0) this.rollCooldown = Math.max(0, this.rollCooldown - dt);
     if (this.rollTimer > 0) this.rollTimer = Math.max(0, this.rollTimer - dt);
     if (this.abilityCooldown > 0) this.abilityCooldown = Math.max(0, this.abilityCooldown - dt);
+    if (this.fortuneTimer > 0) {
+      this.fortuneTimer = Math.max(0, this.fortuneTimer - dt);
+      if (this.fortuneTimer === 0) {
+        this.showToast('Fortune faded.');
+        this.hudDirty = true;
+      }
+    }
+    if (this.fortuneCooldown > 0) this.fortuneCooldown = Math.max(0, this.fortuneCooldown - dt);
     if (this.dashTimer > 0) this.dashTimer = Math.max(0, this.dashTimer - dt);
     if (this.spinTimer > 0) this.spinTimer = Math.max(0, this.spinTimer - dt);
     if (this.attackBufferedTimer > 0) this.attackBufferedTimer -= dt;
@@ -2784,8 +2829,8 @@ export class GameEngine {
     if (this.zone === 'surface' && !this.activeNeighbor) {
       this.neighborSpawnTimer -= dt;
       if (this.neighborSpawnTimer <= 0) {
-        this.neighborSpawnTimer = 26;
-        if (Math.random() < 0.45) {
+        this.neighborSpawnTimer = 7 + Math.random() * 5;
+        if (Math.random() < 0.85) {
           this.activeNeighbor = generateNeighborRequest(
             this.stats.maxDepthReached,
             Math.random,
@@ -2995,7 +3040,16 @@ export class GameEngine {
             age: 0,
           });
         }
-        this.showToast('Spaceship Cleared! Space-Exclusive Ores & Gems Dropped!');
+        const celestialRoll = rollCelestialOrbitDrop(this.orbitGear, Math.random, 0.45);
+        if (celestialRoll.droppedItem) {
+          const cel = this.normalizeGearItem(celestialRoll.droppedItem);
+          this.orbitGear = celestialRoll.nextOrbitGear;
+          this.backpackGear = [cel, ...this.backpackGear];
+          this.saveToStorage();
+          this.showToast(`Spaceship Cleared! Recovered ${cel.name} (Celestial · +50%) -> Bag [B]!`);
+        } else {
+          this.showToast('Spaceship Cleared! Space-Exclusive Ores & Gems Dropped!');
+        }
         this.hudDirty = true;
       }
     }
@@ -3072,7 +3126,7 @@ export class GameEngine {
     if (Math.abs(this.rollDirX) > 0.08) this.pFacing = this.rollDirX > 0 ? 1 : -1;
 
     this.rollTimer = ROLL_DURATION;
-    this.rollCooldown = ROLL_COOLDOWN;
+    this.rollCooldown = this.weapon.isMaster ? 0 : ROLL_COOLDOWN;
     this.invulnTimer = Math.max(this.invulnTimer, ROLL_IFRAMES);
     sound.playRoll();
     this.spawnBurst(this.px, this.py + 6, 8, '#cbd5e1', '#ffffff');
@@ -3106,12 +3160,27 @@ export class GameEngine {
     ) {
       return;
     }
+
+    // Pickaxe ability: Fortune (boosts ore drop rates for a duration)
+    if (this.activeTool === 'pickaxe') {
+      if (this.fortuneCooldown > 0) return;
+      this.fortuneTimer = FORTUNE_DURATION;
+      this.fortuneCooldown = getAbilityCooldownForItem(this.pickaxe, FORTUNE_COOLDOWN);
+      sound.playCosmicChime();
+      this.spawnBurst(this.px, this.py, 22, '#facc15', '#4ade80');
+      this.addTrauma(0.14);
+      this.showToast(`Fortune Active! 2.5× ore drops for ${FORTUNE_DURATION}s!`);
+      this.hudDirty = true;
+      this.pushHud(true);
+      return;
+    }
+
     if (this.abilityCooldown > 0) return;
 
-    const wt = getWeaponType(this.weapon);
+    const wt = this.weapon.abilityWeaponType ?? getWeaponType(this.weapon);
     const aim = this.getAimDirection();
     this.activeTool = 'weapon';
-    this.abilityCooldown = this.weapon.isMaster ? 0 : WEAPON_ABILITY_COOLDOWN;
+    this.abilityCooldown = getAbilityCooldownForItem(this.weapon, WEAPON_ABILITY_COOLDOWN);
     sound.playAbility(wt);
 
     if (wt === 'sword') {
@@ -3303,21 +3372,10 @@ export class GameEngine {
         gx = cx;
         gy = cy;
       }
-      // Pull directly toward cluster point in front of weapon (never onto player hitbox)
-      const pullFactor = target.isBoss ? 0.42 : 0.82;
-      const nextX = target.x + (gx - target.x) * pullFactor;
-      const nextY = target.y + (gy - target.y) * pullFactor;
-      if (!this.isPointBlocked(nextX, nextY)) {
-        target.x = nextX;
-        target.y = nextY;
-      }
-      target.vx = 0;
-      target.vy = 0;
-      target.gravityLockTimer = Math.max(target.gravityLockTimer ?? 0, ONYX_GRAVITY_LOCK_SECONDS);
-      if (target.state === 'windup') {
-        target.state = 'recover';
-        target.stateTimer = Math.max(target.stateTimer, ONYX_GRAVITY_LOCK_SECONDS);
-      }
+      // Smoothly pull monster toward cluster point in front of weapon (NO teleport, NO stun!)
+      target.pullTargetX = gx;
+      target.pullTargetY = gy;
+      target.pullTimer = target.isBoss ? ONYX_PULL_DURATION * 0.65 : ONYX_PULL_DURATION;
 
       const dmg = applyEnemyDamageReduction(pulseDmgBase, target.damageReduction ?? 0);
       target.hp -= dmg;
@@ -3417,9 +3475,11 @@ export class GameEngine {
     const isPick = this.activeTool === 'pickaxe';
     this.swingTool = this.activeTool;
     const wtCfg = WEAPON_TYPE_STATS[getWeaponType(this.weapon)];
-    this.swingDuration = isPick ? 0.18 : wtCfg.swingDuration;
+    this.swingDuration = isPick ? 0.18 : (this.weapon.customSwingDuration ?? wtCfg.swingDuration);
     this.swingTimer = this.swingDuration;
-    this.swingCooldown = isPick ? (this.pickaxe.mineCooldown || 0.32) : wtCfg.cooldown;
+    this.swingCooldown = isPick
+      ? (this.pickaxe.mineCooldown || 0.32)
+      : (this.weapon.cooldown || wtCfg.cooldown);
     this.swingRecoveryTotal = Math.max(0.01, this.swingCooldown - this.swingDuration);
     this.swingHitIds.clear();
 
@@ -3448,8 +3508,8 @@ export class GameEngine {
     if (!this.isCombatZone()) return;
     const isPick = this.swingTool === 'pickaxe';
     const wtCfg = WEAPON_TYPE_STATS[getWeaponType(this.weapon)];
-    const reach = isPick ? 48 : wtCfg.range;
-    const arcHalf = isPick ? 1.05 : wtCfg.arcHalf;
+    const reach = isPick ? 48 : (this.weapon.range || wtCfg.range);
+    const arcHalf = isPick ? 1.05 : (this.weapon.customArcHalf ?? wtCfg.arcHalf);
 
     let hitRockWithPick = false;
     let hitEnemyWithWeapon = false;
@@ -3787,7 +3847,12 @@ export class GameEngine {
 
     for (const entry of ore.drops) {
       const oreDef = ORES[entry.oreId];
-      const finalAmount = rollPickaxeOreDropAmount(entry.amount, this.pickaxe);
+      const finalAmount = rollPickaxeOreDropAmount(
+        entry.amount,
+        this.pickaxe,
+        Math.random,
+        this.fortuneTimer > 0,
+      );
       this.spawnBurst(ore.x, ore.y, 6, oreDef.color, oreDef.highlight);
       for (let k = 0; k < finalAmount; k++) {
         const ang = Math.random() * Math.PI * 2;
@@ -3880,15 +3945,10 @@ export class GameEngine {
       this.spaceEnemyIdMap.delete(enemy.id);
     }
 
-    // Amethyst / Beta Amethyst gem: summon orbiting scrap/meteor (1) or glowing stars (2) on kill!
+    // Amethyst / Beta Amethyst gem: queue orb generation for 1 frame after kill/explosion
     if (this.weapon.infusedGem?.type === 'amethyst') {
       const evolved = Boolean(this.weapon.infusedGem.evolved);
-      this.amethystOrbs = addAmethystOrbs(
-        this.amethystOrbs,
-        evolved,
-        () => this.nextEntityId++,
-        Math.random,
-      );
+      this.pendingAmethystOrbSpawns.push({ evolved, framesLeft: 0 });
       this.spawnBurst(
         this.px,
         this.py,
@@ -3905,6 +3965,19 @@ export class GameEngine {
       if (firstKill) {
         this.defeatedBossDepths = [...this.defeatedBossDepths, this.depth];
         this.saveToStorage();
+      }
+
+      let celestialToast: string | null = null;
+      if (inSpace && this.zone === 'space') {
+        const celestialRoll = rollCelestialOrbitDrop(this.orbitGear, Math.random, 0.4);
+        if (celestialRoll.droppedItem) {
+          const cel = this.normalizeGearItem(celestialRoll.droppedItem);
+          this.orbitGear = celestialRoll.nextOrbitGear;
+          this.backpackGear = [cel, ...this.backpackGear];
+          this.saveToStorage();
+          sound.playCosmicChime();
+          celestialToast = `Recovered ${cel.name} (Celestial · +50%) -> Bag [B]!`;
+        }
       }
 
       if (Math.random() < gemChance) {
@@ -3930,14 +4003,16 @@ export class GameEngine {
           age: 0,
         });
         this.showToast(
-          inSpace
-            ? `DEFEATED ${enemy.name}! Space Lv.${gemLevel} ${gemDef.name} dropped!`
-            : firstKill
-              ? `DEFEATED ${enemy.name}! First-Kill Gem!`
-              : `DEFEATED ${enemy.name}!`,
+          celestialToast
+            ? `${enemy.name} slain! ${celestialToast}`
+            : inSpace
+              ? `DEFEATED ${enemy.name}! Space Lv.${gemLevel} ${gemDef.name} dropped!`
+              : firstKill
+                ? `DEFEATED ${enemy.name}! First-Kill Gem!`
+                : `DEFEATED ${enemy.name}!`,
         );
       } else {
-        this.showToast(`DEFEATED ${enemy.name}!`);
+        this.showToast(celestialToast ? `${enemy.name} slain! ${celestialToast}` : `DEFEATED ${enemy.name}!`);
       }
     }
   }
@@ -3946,16 +4021,36 @@ export class GameEngine {
     const infused = this.weapon.infusedGem;
     const isAmethyst = infused?.type === 'amethyst';
     const gemLevel = infused?.level ?? 1;
+    const maxOrbs = getAmethystMaxOrbs(gemLevel);
 
-    if (!isAmethyst && this.amethystOrbs.length > 0) {
-      this.amethystOrbs = [];
+    if (!isAmethyst) {
+      if (this.amethystOrbs.length > 0) this.amethystOrbs = [];
+      if (this.pendingAmethystOrbSpawns.length > 0) this.pendingAmethystOrbSpawns = [];
+    } else if (this.pendingAmethystOrbSpawns.length > 0) {
+      // Flush orb spawns exactly 1 frame after kill/explosion so explosions never collide with array iteration
+      const remaining: Array<{ evolved: boolean; framesLeft: number }> = [];
+      for (const req of this.pendingAmethystOrbSpawns) {
+        if (req.framesLeft <= 0) {
+          this.amethystOrbs = addAmethystOrbs(
+            this.amethystOrbs,
+            req.evolved,
+            () => this.nextEntityId++,
+            Math.random,
+            maxOrbs,
+          );
+        } else {
+          remaining.push({ ...req, framesLeft: req.framesLeft - 1 });
+        }
+      }
+      this.pendingAmethystOrbSpawns = remaining;
     }
 
-    // Orbit ring & check enemy contact hits (3 hits -> explode into shrapnel!)
+    // Orbit ring spin & cooldown ticks
     const spinSpeed = 2.6;
     for (let i = 0; i < this.amethystOrbs.length; i++) {
       const orb = this.amethystOrbs[i];
       orb.angle += spinSpeed * dt;
+      orb.maxHits = AMETHYST_ORB_MAX_HITS;
       if (orb.hitFlash > 0) orb.hitFlash = Math.max(0, orb.hitFlash - dt);
       for (const key of Object.keys(orb.cooldowns)) {
         const nid = Number(key);
@@ -3964,14 +4059,20 @@ export class GameEngine {
       }
     }
 
-    for (let i = this.amethystOrbs.length - 1; i >= 0; i--) {
-      const orb = this.amethystOrbs[i];
+    // Snapshot orbs before checking hits so kills/explosions never skip elements mid-loop
+    const orbSnapshot = [...this.amethystOrbs];
+    const killedByOrbs: Enemy[] = [];
+    const hitEnemyIds = new Set<number>();
+
+    for (const orb of orbSnapshot) {
+      if (!this.amethystOrbs.some((o) => o.id === orb.id)) continue;
       const pos = getAmethystOrbWorldPos(this.px, this.py, orb, AMETHYST_RING_RADIUS);
+      const orbHitRadius = orb.isStar ? 16 : 14;
       for (const enemy of this.enemies) {
-        if (enemy.state === 'ko' || enemy.hp <= 0) continue;
+        if (enemy.state === 'ko' || enemy.hp <= 0 || hitEnemyIds.has(enemy.id)) continue;
         if ((orb.cooldowns[enemy.id] ?? 0) > 0) continue;
-        if (Math.hypot(enemy.x - pos.x, enemy.y - pos.y) <= enemy.radius + 11) {
-          orb.cooldowns[enemy.id] = 0.45;
+        if (Math.hypot(enemy.x - pos.x, enemy.y - pos.y) <= enemy.radius + orbHitRadius) {
+          orb.cooldowns[enemy.id] = 0.25;
           const res = hitAmethystOrb(
             this.amethystOrbs,
             orb.id,
@@ -3987,12 +4088,8 @@ export class GameEngine {
           this.spawnFloatingText(enemy.x, enemy.y - 16, `${res.contactDamage}`, orb.isStar ? '#fde047' : '#d8b4fe');
           this.spawnBurst(pos.x, pos.y, res.exploded ? 18 : 6, orb.isStar ? '#fef08a' : '#c084fc', '#ffffff');
           if (enemy.hp <= 0) {
-            enemy.state = 'ko';
-            enemy.koTimer = 0.3;
-            enemy.hasToken = false;
-            this.stats.monstersDefeated += 1;
-            this.dropMonsterLoot(enemy);
-            this.hudDirty = true;
+            hitEnemyIds.add(enemy.id);
+            killedByOrbs.push(enemy);
           }
           if (res.exploded) {
             sound.playEnemyHit(true);
@@ -4002,6 +4099,16 @@ export class GameEngine {
           sound.playEnemyHit(false);
         }
       }
+    }
+
+    for (const enemy of killedByOrbs) {
+      if (enemy.state === 'ko') continue;
+      enemy.state = 'ko';
+      enemy.koTimer = 0.3;
+      enemy.hasToken = false;
+      this.stats.monstersDefeated += 1;
+      this.dropMonsterLoot(enemy);
+      this.hudDirty = true;
     }
 
     // Update exploded shrapnel (Beta Amethyst star shrapnels glow & home onto enemies!)
@@ -4176,15 +4283,25 @@ export class GameEngine {
       const nx = dx / dist;
       const ny = dy / dist;
 
-      const isGravityLocked = Boolean(e.gravityLockTimer && e.gravityLockTimer > 0);
-      if (isGravityLocked) {
-        e.gravityLockTimer = Math.max(0, (e.gravityLockTimer ?? 0) - dt);
-        e.vx = 0;
-        e.vy = 0;
-        // Held briefly in front of the weapon by Onyx gravity pulse — cannot attack during lock
-        if (e.state === 'windup') e.state = 'recover';
-        e.stateTimer = Math.max(e.stateTimer, 0.08);
-        continue;
+      // Smooth Onyx gravity pull (drags enemy toward cluster point in front of weapon, ZERO stun!)
+      if (e.pullTimer && e.pullTimer > 0 && e.pullTargetX !== undefined && e.pullTargetY !== undefined) {
+        e.pullTimer = Math.max(0, e.pullTimer - dt);
+        const pdx = e.pullTargetX - e.x;
+        const pdy = e.pullTargetY - e.y;
+        const pDist = Math.hypot(pdx, pdy);
+        if (pDist > 2) {
+          const pullRate = Math.min(1, dt * (e.isBoss ? 5.2 : 9.2));
+          const stepX = e.x + pdx * pullRate;
+          const stepY = e.y + pdy * pullRate;
+          if (!this.isPointBlocked(stepX, stepY)) {
+            e.x = stepX;
+            e.y = stepY;
+          } else {
+            e.pullTimer = 0;
+          }
+        } else {
+          e.pullTimer = 0;
+        }
       }
 
       const isFrozen = Boolean(e.freezeTimer && e.freezeTimer > 0);
@@ -6266,6 +6383,22 @@ export class GameEngine {
       ctx.restore();
     }
 
+    // Golden shimmer ring while Pickaxe Fortune ability is active
+    if (this.fortuneTimer > 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(250,204,21,0.75)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 20 + Math.sin(this.elapsed * 10) * 2.5, this.elapsed * 4, this.elapsed * 4 + Math.PI * 1.6);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(74,222,128,0.6)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 25, -this.elapsed * 5, -this.elapsed * 5 + Math.PI * 1.1);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Render held tool + swing arc
     this.renderPlayerTool(ctx);
 
@@ -6782,9 +6915,12 @@ export class GameEngine {
       orbitCount: this.orbitGear.length,
       cosmicDropCount: this.landedCosmicPickups.length,
       rollCooldown: this.rollCooldown,
-      rollMaxCooldown: ROLL_COOLDOWN,
+      rollMaxCooldown: this.weapon.isMaster ? 0 : ROLL_COOLDOWN,
       abilityCooldown: this.abilityCooldown,
-      abilityMaxCooldown: this.weapon.isMaster ? 0 : WEAPON_ABILITY_COOLDOWN,
+      abilityMaxCooldown: getAbilityCooldownForItem(this.weapon, WEAPON_ABILITY_COOLDOWN),
+      fortuneTimer: this.fortuneTimer,
+      fortuneCooldown: this.fortuneCooldown,
+      fortuneMaxCooldown: getAbilityCooldownForItem(this.pickaxe, FORTUNE_COOLDOWN),
       neighborModalOpen: this.neighborModalOpen,
       activeNeighbor: this.activeNeighbor ? { ...this.activeNeighbor } : null,
       saveSlots: this.getSaveSlotSummaries(),
@@ -6798,6 +6934,15 @@ export class GameEngine {
       spaceshipTotalWaves: SPACESHIP_TOTAL_WAVES,
       spaceshipCleared: this.spaceshipCleared,
       amethystOrbCount: this.amethystOrbs.length,
+      amethystMaxOrbs:
+        this.weapon.infusedGem?.type === 'amethyst'
+          ? getAmethystMaxOrbs(this.weapon.infusedGem.level)
+          : 0,
+      equippedPowerLevel: computeEquippedPowerLevel(this.weapon, this.pickaxe, this.armor),
+      spaceDifficultyMult: getSpaceDifficultyMult(
+        computeEquippedPowerLevel(this.weapon, this.pickaxe, this.armor),
+        Math.hypot(this.px / SPACE_CHUNK_SIZE, this.py / SPACE_CHUNK_SIZE),
+      ).hpMult,
       stats: { ...this.stats },
     });
   }

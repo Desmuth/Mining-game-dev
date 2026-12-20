@@ -139,6 +139,9 @@ export const GAMEPLAY_CHEAT_CODES = new Set([
   'MASTERG',
   'MASTERK',
   'MASTERD',
+  'MASTER',
+  'MASTERP',
+  'CELESTIAL',
 ]);
 
 export const ROOM_CODE_WORDS = [
@@ -212,7 +215,9 @@ export interface PvpLoadout {
   armorMaxHp: number;
   armorDr: number;
   isCosmic: boolean;
+  isCelestial?: boolean;
   isMaster: boolean;
+  abilityWeaponType?: WeaponType;
   gem: PvpGemSummary | null;
   usedCheats: boolean;
   cheatCodesUsed: string[];
@@ -265,7 +270,9 @@ export function buildPvpLoadout(
     armorMaxHp: Math.max(60, Math.round(armor.maxHp || 85)),
     armorDr: Math.max(0, Math.min(0.55, armor.damageReduction ?? 0.06)),
     isCosmic: Boolean(weapon.isCosmic),
+    isCelestial: Boolean(weapon.isCelestial),
     isMaster: Boolean(weapon.isMaster),
+    abilityWeaponType: weapon.abilityWeaponType,
     gem: weapon.infusedGem
       ? {
           type: weapon.infusedGem.type,
@@ -595,6 +602,7 @@ export function triggerPvpRoll(
   state: PvpMatchState,
   side: PvpSide,
   input: PvpInputState,
+  isMaster = false,
 ): boolean {
   if (state.phase !== 'fighting') return false;
   const f = side === 'host' ? state.host : state.guest;
@@ -607,7 +615,7 @@ export function triggerPvpRoll(
   f.rollDirY = aim.dy;
   if (Math.abs(aim.dx) > 0.1) f.facing = aim.dx > 0 ? 1 : -1;
   f.rollTimer = ROLL_DURATION;
-  f.rollCooldown = ROLL_COOLDOWN;
+  f.rollCooldown = isMaster ? 0 : ROLL_COOLDOWN;
   f.invulnTimer = Math.max(f.invulnTimer, ROLL_IFRAMES);
   f.dashTimer = 0;
   pushBurst(state, f.x, f.y + 6, 8, '#bae6fd', '#e2e8f0');
@@ -800,9 +808,13 @@ export function triggerPvpAbility(
 
   if (f.abilityCooldown > 0 || f.freezeTimer > 0 || f.gravityLockTimer > 0) return false;
   const aim = getAimVec(f, input);
-  f.abilityCooldown = loadout.isMaster ? 0 : WEAPON_ABILITY_COOLDOWN;
+  f.abilityCooldown = loadout.isMaster
+    ? 0
+    : loadout.isCelestial
+      ? WEAPON_ABILITY_COOLDOWN * 0.5
+      : WEAPON_ABILITY_COOLDOWN;
 
-  const wt = loadout.weaponType;
+  const wt = loadout.abilityWeaponType ?? loadout.weaponType;
   if (wt === 'sword') {
     f.dashDirX = aim.dx;
     f.dashDirY = aim.dy;

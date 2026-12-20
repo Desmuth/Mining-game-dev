@@ -423,7 +423,7 @@ export const PvpArena: React.FC<PvpArenaProps> = ({
         } else if (msg.type === 'match:action') {
           remoteInputRef.current = msg.input;
           if (msg.action === 'roll') {
-            triggerPvpRoll(stateRef.current, 'guest', msg.input);
+            triggerPvpRoll(stateRef.current, 'guest', msg.input, Boolean(guestLoadout.isMaster));
           } else {
             triggerPvpAbility(stateRef.current, 'guest', msg.input, hostLoadout, guestLoadout);
           }
@@ -463,7 +463,7 @@ export const PvpArena: React.FC<PvpArenaProps> = ({
   const performRoll = () => {
     const input = buildFreshLocalInput();
     if (role === 'host') {
-      if (triggerPvpRoll(stateRef.current, 'host', input)) {
+      if (triggerPvpRoll(stateRef.current, 'host', input, Boolean(hostLoadout.isMaster))) {
         sound.playRoll();
       }
     } else {

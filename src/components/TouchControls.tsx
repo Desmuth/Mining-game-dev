@@ -39,17 +39,23 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   const weapon = hud.weapon;
   const pickaxe = hud.pickaxe;
   const weaponType = getWeaponType(weapon);
-  const abilityShort =
-    weaponType === 'sword'
+  const isHoldingPick = hud.activeTool === 'pickaxe';
+  const effectiveAbilityType = weapon.abilityWeaponType ?? weaponType;
+  const abilityShort = isHoldingPick
+    ? 'Fortune'
+    : effectiveAbilityType === 'sword'
       ? 'Dash'
-      : weaponType === 'greataxe'
+      : effectiveAbilityType === 'greataxe'
         ? 'Spin'
-        : weaponType === 'katana'
+        : effectiveAbilityType === 'katana'
           ? 'Blink'
           : 'Throw';
-  const abilityLabel = WEAPON_TYPE_STATS[weaponType].abilityName;
+  const abilityLabel = isHoldingPick ? 'Fortune' : WEAPON_TYPE_STATS[effectiveAbilityType].abilityName;
   const rollCd = hud.rollCooldown ?? 0;
-  const abilityCd = hud.abilityCooldown ?? 0;
+  const rollIsMaster = Boolean(weapon.isMaster);
+  const abilityCd = isHoldingPick ? (hud.fortuneCooldown ?? 0) : (hud.abilityCooldown ?? 0);
+  const activeIsMaster = isHoldingPick ? Boolean(pickaxe.isMaster) : Boolean(weapon.isMaster);
+  const fortuneActive = (hud.fortuneTimer ?? 0) > 0;
 
   const updateStickFromClient = (clientX: number, clientY: number) => {
     const el = baseRef.current;
@@ -162,13 +168,13 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
       {/* Right Thumb: Contextual Interact, Rope Home, Big Round Roll & Ability, Tool Swap & Primary Swing/Mine */}
       <div className="pointer-events-auto flex flex-col items-end gap-3 touch-none">
-        {(hud.prompt || hud.zone === 'cave') && (
+        {(hud.prompt || hud.zone === 'cave' || hud.zone === 'space' || hud.zone === 'spaceship') && (
           <div className="flex items-center gap-2.5">
-            {hud.zone === 'cave' && (
+            {(hud.zone === 'cave' || hud.zone === 'space' || hud.zone === 'spaceship') && (
               <button
                 type="button"
                 tabIndex={-1}
-                aria-label="Rope Home"
+                aria-label={hud.zone === 'spaceship' ? 'Exit Ship' : 'Go Home'}
                 onPointerDown={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -177,7 +183,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
                 }}
                 className="hearth-panel px-4 py-3 sm:px-5 sm:py-3.5 text-xs sm:text-sm font-pixel text-[#bae6fd] active:border-[#38bdf8] whitespace-nowrap touch-none"
               >
-                Rope Home
+                {hud.zone === 'spaceship' ? 'Exit Ship' : hud.zone === 'space' ? 'Go Home' : 'Rope Home'}
               </button>
             )}
             {hud.prompt && (
@@ -204,7 +210,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             type="button"
             tabIndex={-1}
             data-testid="touch-roll-btn"
-            disabled={rollCd > 0}
+            disabled={!rollIsMaster && rollCd > 0}
             aria-label="Dodge Roll"
             onPointerDown={(e) => {
               e.preventDefault();
@@ -213,7 +219,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               onRoll();
             }}
             className={`w-19 h-19 sm:w-23 sm:h-23 rounded-full flex flex-col items-center justify-center gap-0.5 border-3 shadow-lg transition-transform touch-none ${
-              rollCd > 0
+              !rollIsMaster && rollCd > 0
                 ? 'bg-[#17212b]/85 border-[#475569] text-[#94a3b8] opacity-75'
                 : 'bg-[#0369a1] active:bg-[#0284c7] active:scale-95 border-[#bae6fd] text-[#f0f9ff] shadow-[0_0_18px_rgba(56,189,248,0.4)]'
             }`}
@@ -223,7 +229,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               Roll
             </span>
             <span className="font-mono-num text-[10px] sm:text-[11px] font-bold leading-none mt-0.5">
-              {rollCd > 0 ? `${rollCd.toFixed(1)}s` : 'GO'}
+              {rollIsMaster ? '∞' : rollCd > 0 ? `${rollCd.toFixed(1)}s` : 'GO'}
             </span>
           </button>
 
@@ -231,7 +237,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             type="button"
             tabIndex={-1}
             data-testid="touch-ability-btn"
-            disabled={abilityCd > 0}
+            disabled={!activeIsMaster && abilityCd > 0}
             aria-label={`Use ${abilityLabel}`}
             onPointerDown={(e) => {
               e.preventDefault();
@@ -240,9 +246,11 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               onAbility();
             }}
             className={`w-19 h-19 sm:w-23 sm:h-23 rounded-full flex flex-col items-center justify-center gap-0.5 border-3 shadow-lg transition-transform touch-none ${
-              abilityCd > 0
+              !activeIsMaster && abilityCd > 0
                 ? 'bg-[#261c14]/85 border-[#594a42] text-[#a8a29e] opacity-75'
-                : 'bg-[#7e22ce] active:bg-[#9333ea] active:scale-95 border-[#f0abfc] text-[#fef3c7] shadow-[0_0_18px_rgba(192,132,252,0.45)]'
+                : isHoldingPick
+                  ? 'bg-[#15803d] active:bg-[#16a34a] active:scale-95 border-[#fef08a] text-[#fefce8] shadow-[0_0_18px_rgba(74,222,128,0.45)]'
+                  : 'bg-[#7e22ce] active:bg-[#9333ea] active:scale-95 border-[#f0abfc] text-[#fef3c7] shadow-[0_0_18px_rgba(192,132,252,0.45)]'
             }`}
           >
             <Zap className="w-6 h-6 sm:w-7 sm:h-7" />
@@ -250,7 +258,13 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               {abilityShort}
             </span>
             <span className="font-mono-num text-[10px] sm:text-[11px] font-bold leading-none mt-0.5">
-              {abilityCd > 0 ? `${abilityCd.toFixed(1)}s` : 'OK'}
+              {isHoldingPick && fortuneActive
+                ? `${Math.ceil(hud.fortuneTimer ?? 0)}s`
+                : activeIsMaster
+                  ? '∞'
+                  : abilityCd > 0
+                    ? `${abilityCd.toFixed(1)}s`
+                    : 'OK'}
             </span>
           </button>
         </div>

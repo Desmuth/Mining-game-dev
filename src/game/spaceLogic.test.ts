@@ -3,7 +3,6 @@ import test from 'node:test';
 import { CAVE_GEM_ORDER, GEM_ORDER, ORES, SPACE_EXCLUSIVE_ORES, SPACE_GEM_ORDER } from './data';
 import { computeForgedItem, makeCosmicGear } from './logic';
 import {
-  AMETHYST_MAX_ORBS,
   AMETHYST_ORB_MAX_HITS,
   AMETHYST_SHRAPNEL_COUNT,
   BETA_AMETHYST_SHRAPNEL_COUNT,
@@ -11,12 +10,16 @@ import {
   SPACE_MAX_GEM_DROP_LEVEL,
   SPACE_SUFFOCATION_SECONDS,
   addAmethystOrbs,
+  computeEquippedPowerLevel,
   computeSpaceArmorOxygen,
   generateSpaceChunk,
+  getAmethystMaxOrbs,
+  getSpaceDifficultyMult,
   hasAnyCosmicGearEquipped,
   hitAmethystOrb,
   makeCelestialGear,
   rollAsteroidLoot,
+  rollCelestialOrbitDrop,
   rollSpaceGemLevel,
   rollSpaceGemType,
   stepOxygenDrain,
@@ -132,50 +135,86 @@ test('Asteroid loot yields normal, space variant, and space-exclusive ores with 
   }
 });
 
-test('Infinite space chunk generation is deterministic', () => {
-  const a = generateSpaceChunk(3, -2);
-  const b = generateSpaceChunk(3, -2);
+test('Infinite space chunk generation is deterministic and has no open-space celestial relic slots', () => {
+  const a = generateSpaceChunk(3, -2, 7731);
+  const b = generateSpaceChunk(3, -2, 7731);
+  const c = generateSpaceChunk(3, -2, 99999);
   assert.equal(a.asteroids.length, b.asteroids.length);
   assert.equal(a.enemies.length, b.enemies.length);
   assert.deepEqual(a.spaceship, b.spaceship);
-  assert.equal(a.hasCelestialRelicSlot, b.hasCelestialRelicSlot);
+  assert.equal(a.hasCelestialRelicSlot, false);
+  assert.equal(a.relicPos, null);
+  assert.notDeepEqual(a.asteroids, c.asteroids);
 });
 
-test('Amethyst adds 1 orb/kill and explodes at 3 hits; Beta Amethyst adds 2 homing star orbs', () => {
+test('Amethyst explodes in 1 hit, scales max orbs with level, and Beta Amethyst spawns 2 homing star orbs', () => {
   let id = 1;
   const nextId = () => id++;
 
-  let normalOrbs = addAmethystOrbs([], false, nextId);
+  assert.equal(AMETHYST_ORB_MAX_HITS, 1);
+  assert.ok(getAmethystMaxOrbs(1) < getAmethystMaxOrbs(3));
+  assert.ok(getAmethystMaxOrbs(3) < getAmethystMaxOrbs(5));
+
+  const normalOrbs = addAmethystOrbs([], false, nextId, Math.random, getAmethystMaxOrbs(1));
   assert.equal(normalOrbs.length, 1);
   assert.equal(normalOrbs[0].isStar, false);
+  assert.equal(normalOrbs[0].maxHits, 1);
 
-  let betaOrbs = addAmethystOrbs([], true, nextId);
+  let betaOrbs = addAmethystOrbs([], true, nextId, Math.random, getAmethystMaxOrbs(5));
   assert.equal(betaOrbs.length, 2);
   assert.equal(betaOrbs[0].isStar, true);
+  assert.equal(betaOrbs[0].maxHits, 1);
 
-  // Fill up to cap
+  // Fill up to Lv 5 cap (12)
   for (let i = 0; i < 12; i++) {
-    betaOrbs = addAmethystOrbs(betaOrbs, true, nextId);
+    betaOrbs = addAmethystOrbs(betaOrbs, true, nextId, Math.random, getAmethystMaxOrbs(5));
   }
-  assert.equal(betaOrbs.length, AMETHYST_MAX_ORBS);
+  assert.equal(betaOrbs.length, getAmethystMaxOrbs(5));
 
-  // 3 hits explode normal orb into 5 non-homing shrapnel
-  let res = hitAmethystOrb(normalOrbs, normalOrbs[0].id, 0, 0, 20, 1, nextId);
-  assert.equal(res.exploded, false);
-  res = hitAmethystOrb(res.survivingOrbs, normalOrbs[0].id, 0, 0, 20, 1, nextId);
-  assert.equal(res.exploded, false);
-  res = hitAmethystOrb(res.survivingOrbs, normalOrbs[0].id, 0, 0, 20, 1, nextId);
+  // Single hit explodes normal orb into 5 non-homing shrapnel
+  const res = hitAmethystOrb(normalOrbs, normalOrbs[0].id, 0, 0, 20, 1, nextId);
   assert.equal(res.exploded, true);
+  assert.equal(res.survivingOrbs.length, 0);
   assert.equal(res.shrapnel.length, AMETHYST_SHRAPNEL_COUNT);
   assert.equal(res.shrapnel.every((s) => !s.homing), true);
 
-  // 3 hits explode Beta Amethyst star into 7 glowing homing shrapnel with higher damage
+  // Single hit explodes Beta Amethyst star into 7 glowing homing shrapnel
   const targetStar = betaOrbs[0];
-  let sRes = hitAmethystOrb(betaOrbs, targetStar.id, 0, 0, 20, 5, nextId);
-  for (let h = 1; h < AMETHYST_ORB_MAX_HITS; h++) {
-    sRes = hitAmethystOrb(sRes.survivingOrbs, targetStar.id, 0, 0, 20, 5, nextId);
-  }
+  const sRes = hitAmethystOrb(betaOrbs, targetStar.id, 0, 0, 20, 5, nextId);
   assert.equal(sRes.exploded, true);
   assert.equal(sRes.shrapnel.length, BETA_AMETHYST_SHRAPNEL_COUNT);
   assert.equal(sRes.shrapnel.every((s) => s.homing && s.glowing), true);
+});
+
+test('Space difficulty scales with average equipped gear power level', () => {
+  const wLow = computeForgedItem('weapon', ['iron'], 10, [], 'sword');
+  const pLow = computeForgedItem('pickaxe', ['iron'], 10);
+  const aLow = computeForgedItem('armor', ['iron'], 10);
+  const lowPower = computeEquippedPowerLevel(wLow, pLow, aLow);
+
+  const wHigh = makeCelestialGear(computeForgedItem('weapon', ['voidium', 'voidium'], 90, [], 'greataxe'));
+  const pHigh = makeCelestialGear(computeForgedItem('pickaxe', ['voidium', 'voidium'], 90));
+  const aHigh = makeCelestialGear(computeForgedItem('armor', ['voidium', 'voidium'], 90, [], 'sword', true));
+  const highPower = computeEquippedPowerLevel(wHigh, pHigh, aHigh);
+
+  assert.ok(highPower > lowPower);
+  const lowDiff = getSpaceDifficultyMult(lowPower, 1);
+  const highDiff = getSpaceDifficultyMult(highPower, 1);
+  assert.ok(highDiff.hpMult > lowDiff.hpMult);
+  assert.ok(highDiff.dmgMult > lowDiff.dmgMult);
+});
+
+test('Space bosses / spaceships can drop thrown-out orbit gear upgraded to Celestial', () => {
+  const lostSword = computeForgedItem('weapon', ['mythril'], 50, [], 'sword');
+  const lostPick = computeForgedItem('pickaxe', ['iron'], 40);
+  const noDrop = rollCelestialOrbitDrop([], () => 0, 1.0);
+  assert.equal(noDrop.droppedItem, null);
+
+  const hit = rollCelestialOrbitDrop([lostPick, lostSword], () => 0.01, 0.45);
+  assert.ok(hit.droppedItem);
+  assert.equal(hit.droppedItem?.isCelestial, true);
+  // Prefers weapons over pickaxes
+  assert.equal(hit.droppedItem?.category, 'weapon');
+  assert.equal(hit.nextOrbitGear.length, 1);
+  assert.equal(hit.nextOrbitGear[0].category, 'pickaxe');
 });

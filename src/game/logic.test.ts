@@ -197,15 +197,15 @@ test('forge strike timing grades return exact quality point tiers', () => {
     { grade: 'god', pts: 10 },
   );
   assert.deepEqual(
-    { grade: evaluateForgeStrike(0.08).grade, pts: evaluateForgeStrike(0.08).points },
+    { grade: evaluateForgeStrike(0.04).grade, pts: evaluateForgeStrike(0.04).points },
     { grade: 'perfect', pts: 5 },
   );
   assert.deepEqual(
-    { grade: evaluateForgeStrike(-0.18).grade, pts: evaluateForgeStrike(-0.18).points },
+    { grade: evaluateForgeStrike(-0.15).grade, pts: evaluateForgeStrike(-0.15).points },
     { grade: 'great', pts: 3 },
   );
   assert.deepEqual(
-    { grade: evaluateForgeStrike(0.34).grade, pts: evaluateForgeStrike(0.34).points },
+    { grade: evaluateForgeStrike(0.32).grade, pts: evaluateForgeStrike(0.32).points },
     { grade: 'good', pts: 1 },
   );
   assert.deepEqual(
@@ -1082,9 +1082,9 @@ test('floor-clear descent lock, anvil 1-6 slots, hammer & bellows upgrades, gear
   assert.ok(h5.godAbs > h1.godAbs && h5.perfectAbs > h1.perfectAbs);
   assert.ok(h6.godAbs > h5.godAbs && h6.perfectAbs > h5.perfectAbs);
   assert.ok(h6.speedScale < h5.speedScale && h5.speedScale < h1.speedScale);
-  // A strike at abs 0.065 is only Perfect at Hammer Lv.1, but becomes God Hit (+10) at Hammer Lv.5
-  assert.equal(evaluateForgeStrike(0.065, false, 1).grade, 'perfect');
-  assert.equal(evaluateForgeStrike(0.065, false, 5).grade, 'god');
+  // A strike at abs 0.032 is only Perfect at Hammer Lv.1 (godAbs=0.02), but becomes God Hit (+10) at Hammer Lv.5 (godAbs=0.038)
+  assert.equal(evaluateForgeStrike(0.032, false, 1).grade, 'perfect');
+  assert.equal(evaluateForgeStrike(0.032, false, 5).grade, 'god');
 
   const b1 = getBellowsForgiveness(1);
   const b5 = getBellowsForgiveness(5);
@@ -1553,11 +1553,59 @@ test('sparkling ores (~3%, extra loot, 70% gems), Master weapon codes (zero abil
   // Normal forging never creates Master tier
   assert.ok(!strongSword.isMaster);
 
-  // 3. Onyx / Zeta Onyx gravity cluster stays in front of weapon, away from player hitbox
-  assert.ok(ONYX_GRAVITY_LOCK_SECONDS >= 0.45 && ONYX_GRAVITY_LOCK_SECONDS <= 0.7);
+  // 3. Onyx / Zeta Onyx gravity cluster stays in front of weapon, away from player hitbox, with ZERO stun
+  assert.equal(ONYX_GRAVITY_LOCK_SECONDS, 0);
   const cluster = computeGravityClusterPoint(100, 100, 0, 56);
   assert.ok(cluster.x >= 146, 'gravity cluster must pull enemies in front of the weapon');
   assert.equal(Math.round(cluster.y), 100);
 });
 
+test('MASTER, MASTERP (10x drops), CELESTIAL codes, halved Celestial CD, and Fortune boost', async () => {
+  const {
+    WEAPON_ABILITY_COOLDOWN,
+    WEAPON_TYPE_STATS,
+    getAbilityCooldownForItem,
+    rollPickaxeOreDropAmount,
+  } = await import('./logic');
+  const baseStash = EMPTY_INVENTORY();
+  const baseSettings = { screenShake: true, soundEnabled: true, autoGodHit: false };
+  const w = computeForgedItem('weapon', ['mythril'], 50, [], 'sword');
+  const p = computeForgedItem('pickaxe', ['mythril'], 50);
+  const a = computeForgedItem('armor', ['mythril'], 50);
 
+  // MASTER hybrid sword: Great Axe range/damage, Dagger speed/cooldown, Katana Blink ability
+  const mh = redeemSecretCode('MASTER', baseStash, baseSettings, { weapon: w, backpackGear: [] });
+  assert.equal(mh.ok, true);
+  assert.equal(mh.nextWeapon?.isMaster, true);
+  assert.equal(mh.nextWeapon?.range, WEAPON_TYPE_STATS.greataxe.range);
+  assert.equal(mh.nextWeapon?.cooldown, WEAPON_TYPE_STATS.dagger.cooldown);
+  assert.equal(mh.nextWeapon?.abilityWeaponType, 'katana');
+  assert.ok((mh.nextWeapon?.damage ?? 0) > w.damage);
+  assert.equal(getAbilityCooldownForItem(mh.nextWeapon), 0);
+
+  // MASTERP pickaxe: 10x ore drops + zero Fortune CD
+  const mp = redeemSecretCode('MASTERP', baseStash, baseSettings, { pickaxe: p, backpackGear: [] });
+  assert.equal(mp.ok, true);
+  assert.equal(mp.nextPickaxe?.isMaster, true);
+  assert.equal(mp.nextPickaxe?.dropRateMult, 10);
+  const normalDrops = rollPickaxeOreDropAmount(2, p, () => 0.99, false);
+  const masterPDrops = rollPickaxeOreDropAmount(2, mp.nextPickaxe!, () => 0.99, false);
+  assert.equal(masterPDrops, normalDrops * 10);
+  const fortuneDrops = rollPickaxeOreDropAmount(2, p, () => 0.99, true);
+  assert.ok(fortuneDrops > normalDrops);
+
+  // CELESTIAL code upgrades all equipped gear and halves ability cooldown
+  const cel = redeemSecretCode('CELESTIAL', baseStash, baseSettings, {
+    weapon: w,
+    pickaxe: p,
+    armor: a,
+  });
+  assert.equal(cel.ok, true);
+  assert.equal(cel.nextWeapon?.isCelestial, true);
+  assert.equal(cel.nextPickaxe?.isCelestial, true);
+  assert.equal(cel.nextArmor?.isCelestial, true);
+  assert.equal(
+    getAbilityCooldownForItem(cel.nextWeapon, WEAPON_ABILITY_COOLDOWN),
+    WEAPON_ABILITY_COOLDOWN * 0.5,
+  );
+});

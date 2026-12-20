@@ -82,18 +82,26 @@ export const GameHud: React.FC<GameHudProps> = ({
   const gemSystemUnlocked = isGemSystemUnlocked(hud.stats.maxDepthReached);
   const livingFoes = hud.livingEnemiesCount ?? 0;
   const weaponType = getWeaponType(weapon);
-  const weaponCfg = WEAPON_TYPE_STATS[weaponType];
-  const abilityShort =
-    weaponType === 'sword'
+  const effectiveAbilityType = weapon.abilityWeaponType ?? weaponType;
+  const weaponCfg = WEAPON_TYPE_STATS[effectiveAbilityType];
+  const isHoldingPick = hud.activeTool === 'pickaxe';
+  const abilityShort = isHoldingPick
+    ? 'Fortune'
+    : effectiveAbilityType === 'sword'
       ? 'Dash'
-      : weaponType === 'greataxe'
+      : effectiveAbilityType === 'greataxe'
         ? 'Spin'
-        : weaponType === 'katana'
+        : effectiveAbilityType === 'katana'
           ? 'Blink'
           : 'Throw';
   const armorDrPct = Math.round((hud.armor.damageReduction ?? 0) * 100);
   const rollCd = hud.rollCooldown ?? 0;
-  const abilityCd = hud.abilityCooldown ?? 0;
+  const abilityCd = isHoldingPick ? (hud.fortuneCooldown ?? 0) : (hud.abilityCooldown ?? 0);
+  const fortuneActive = (hud.fortuneTimer ?? 0) > 0;
+  const activeItemIsMaster = isHoldingPick ? Boolean(pickaxe.isMaster) : Boolean(weapon.isMaster);
+  const activeItemIsCelestial = isHoldingPick ? Boolean(pickaxe.isCelestial) : Boolean(weapon.isCelestial);
+  const rollIsMaster = Boolean(weapon.isMaster);
+  const pickMult = pickaxe.dropRateMult ?? 1;
 
   const oreStrip = (
     <div
@@ -241,9 +249,23 @@ export const GameHud: React.FC<GameHudProps> = ({
                     {livingFoes > 0 ? `${livingFoes} Foes` : 'Cleared'}
                   </span>
                 )}
+                {inSpace && (hud.equippedPowerLevel ?? 0) > 0 && (
+                  <span
+                    data-testid="hud-space-power"
+                    title="Space enemies scale with your average equipped gear power level"
+                    className="font-mono-num text-[10px] px-1.5 py-0.5 border border-[#38bdf8]/60 bg-[#0c1f2e] text-[#bae6fd] shrink-0"
+                  >
+                    PWR {hud.equippedPowerLevel}
+                  </span>
+                )}
                 {weapon.infusedGem?.type === 'amethyst' && (hud.amethystOrbCount ?? 0) > 0 && (
                   <span className="font-mono-num text-[10px] px-1.5 py-0.5 border border-[#c084fc]/70 bg-[#2e1065] text-[#f3e8ff] shrink-0">
-                    {weapon.infusedGem.evolved ? '★' : '●'} {hud.amethystOrbCount}
+                    {weapon.infusedGem.evolved ? '★' : '●'} {hud.amethystOrbCount}/{hud.amethystMaxOrbs ?? 4}
+                  </span>
+                )}
+                {fortuneActive && (
+                  <span className="font-mono-num text-[10px] px-1.5 py-0.5 border border-[#facc15]/80 bg-[#422006] text-[#fef08a] shrink-0">
+                    Fortune {Math.ceil(hud.fortuneTimer ?? 0)}s
                   </span>
                 )}
               </div>
@@ -251,32 +273,46 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
 
           {inSpace && (
-            <div
-              data-testid="hud-oxygen-bar"
-              className="hearth-panel px-3 py-1.5 flex items-center gap-2.5 pointer-events-auto border-[#0ea5e9]/70"
-            >
-              <span className="font-pixel text-[10px] uppercase tracking-wider text-[#67e8f9]">
-                O₂
-              </span>
-              <div className="w-[120px] sm:w-[170px] h-2.5 bg-[#082032] border border-[#0284c7]/80 overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-100 ${
-                    oxygenVal <= 0
-                      ? 'bg-[#ef4444]'
-                      : oxPct < 25
-                        ? 'bg-[#f97316]'
-                        : 'bg-[#22d3ee]'
-                  }`}
-                  style={{ width: `${oxygenVal <= 0 ? 100 : oxPct}%` }}
-                />
-              </div>
-              <span
-                className={`font-mono-num text-xs font-bold whitespace-nowrap ${
-                  oxygenVal <= 0 ? 'text-[#f87171]' : 'text-[#e0f2fe]'
-                }`}
+            <div className="flex items-center gap-2 pointer-events-auto flex-wrap">
+              <div
+                data-testid="hud-oxygen-bar"
+                className="hearth-panel px-3 py-1.5 flex items-center gap-2.5 border-[#0ea5e9]/70"
               >
-                {oxygenVal <= 0 ? 'NO AIR!' : `${Math.ceil(oxygenVal)}s/${Math.round(maxOxygenVal)}s`}
-              </span>
+                <span className="font-pixel text-[10px] uppercase tracking-wider text-[#67e8f9]">
+                  O₂
+                </span>
+                <div className="w-[110px] sm:w-[155px] h-2.5 bg-[#082032] border border-[#0284c7]/80 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-100 ${
+                      oxygenVal <= 0
+                        ? 'bg-[#ef4444]'
+                        : oxPct < 25
+                          ? 'bg-[#f97316]'
+                          : 'bg-[#22d3ee]'
+                    }`}
+                    style={{ width: `${oxygenVal <= 0 ? 100 : oxPct}%` }}
+                  />
+                </div>
+                <span
+                  className={`font-mono-num text-xs font-bold whitespace-nowrap ${
+                    oxygenVal <= 0 ? 'text-[#f87171]' : 'text-[#e0f2fe]'
+                  }`}
+                >
+                  {oxygenVal <= 0 ? 'NO AIR!' : `${Math.ceil(oxygenVal)}s/${Math.round(maxOxygenVal)}s`}
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="hud-go-home-btn"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onRopeHome();
+                }}
+                className="hearth-panel px-3.5 py-2 text-xs font-pixel text-[#fef08a] border-[#38bdf8]/80 hover:border-[#facc15] hover:bg-[#1e293b] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {hud.zone === 'spaceship' ? 'Exit Ship' : 'Go Home'}
+              </button>
             </div>
           )}
 
@@ -569,14 +605,29 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <PickaxeIcon color={pickaxe.color} accent={pickaxe.accentColor} className="w-7 h-7" />
                 <div className="text-left leading-tight">
                   <div className="text-sm font-semibold text-[#fef3c7] whitespace-nowrap">
-                    <span className={pickaxe.isCosmic ? 'text-[#f0abfc]' : ''}>{pickaxe.name}</span>
+                    <span
+                      className={
+                        pickaxe.isMaster
+                          ? 'text-[#fde047]'
+                          : pickaxe.isCelestial
+                            ? 'text-[#67e8f9]'
+                            : pickaxe.isCosmic
+                              ? 'text-[#f0abfc]'
+                              : ''
+                      }
+                    >
+                      {pickaxe.name}
+                    </span>
                   </div>
                   <div className="text-xs text-[#b9afa5] font-mono-num whitespace-nowrap mt-0.5">
                     T{pickaxe.unlockTier} · {pickaxe.minePower} PWR
+                    {pickMult > 1 && (
+                      <span className="text-[#fde047] font-bold"> · {pickMult}× Ore</span>
+                    )}
                     {pickDropBonusPct > 0 && (
                       <span className="text-[#4ade80]"> · +{pickDropBonusPct}% Ore</span>
                     )}
-                    {pickaxe.isCosmic || hud.settings.unbreakableGear ? (
+                    {pickaxe.isCosmic || pickaxe.isCelestial || hud.settings.unbreakableGear ? (
                       <span className="text-[#c084fc]"> · ∞ Unbreakable</span>
                     ) : (
                       <span className={pickDur <= 8 ? 'text-[#f87171]' : 'text-[#9c9188]'}>
@@ -592,17 +643,23 @@ export const GameHud: React.FC<GameHudProps> = ({
                 type="button"
                 data-testid="hud-roll-btn"
                 tabIndex={-1}
-                disabled={rollCd > 0}
-                title="Dodge Roll with brief i-frames [Shift / R] (2s cooldown)"
+                disabled={!rollIsMaster && rollCd > 0}
+                title={
+                  rollIsMaster
+                    ? 'Dodge Roll with brief i-frames [Shift / R] (Master: No cooldown!)'
+                    : 'Dodge Roll with brief i-frames [Shift / R] (2s cooldown)'
+                }
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onRoll();
                 }}
                 className={`w-21 h-21 sm:w-23 sm:h-23 rounded-full flex flex-col items-center justify-center gap-0.5 border-3 shadow-lg transition-all whitespace-nowrap shrink-0 ${
-                  rollCd > 0
+                  !rollIsMaster && rollCd > 0
                     ? 'bg-[#17212b]/85 border-[#475569] text-[#94a3b8] opacity-75 cursor-not-allowed'
-                    : 'bg-[#0369a1] hover:bg-[#0284c7] active:scale-95 border-[#bae6fd] text-[#f0f9ff] shadow-[0_0_18px_rgba(56,189,248,0.4)] cursor-pointer'
+                    : rollIsMaster
+                      ? 'bg-[#a16207] hover:bg-[#ca8a04] active:scale-95 border-[#fef08a] text-[#fefce8] shadow-[0_0_20px_rgba(250,204,21,0.5)] cursor-pointer'
+                      : 'bg-[#0369a1] hover:bg-[#0284c7] active:scale-95 border-[#bae6fd] text-[#f0f9ff] shadow-[0_0_18px_rgba(56,189,248,0.4)] cursor-pointer'
                 }`}
               >
                 <Wind className="w-6 h-6 sm:w-7 sm:h-7" />
@@ -610,7 +667,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   Roll
                 </span>
                 <span className="font-mono-num text-[11px] font-bold leading-none mt-0.5">
-                  {rollCd > 0 ? `${rollCd.toFixed(1)}s` : '[Shift]'}
+                  {rollIsMaster ? '∞ [Shift]' : rollCd > 0 ? `${rollCd.toFixed(1)}s` : '[Shift]'}
                 </span>
               </button>
 
@@ -618,11 +675,15 @@ export const GameHud: React.FC<GameHudProps> = ({
                 type="button"
                 data-testid="hud-ability-btn"
                 tabIndex={-1}
-                disabled={!weapon.isMaster && abilityCd > 0}
+                disabled={!activeItemIsMaster && abilityCd > 0}
                 title={
-                  weapon.isMaster
-                    ? `${weaponCfg.abilityName}: ${weaponCfg.abilityDesc} [F / Right-Click] (Master: No cooldown!)`
-                    : `${weaponCfg.abilityName}: ${weaponCfg.abilityDesc} [F / Right-Click] (5s cooldown)`
+                  isHoldingPick
+                    ? `Fortune: 2.5× ore drops for 12s [F / Right-Click] (${activeItemIsMaster ? 'No cooldown!' : `${hud.fortuneMaxCooldown ?? 18}s cooldown`})`
+                    : activeItemIsMaster
+                      ? `${weaponCfg.abilityName}: ${weaponCfg.abilityDesc} [F / Right-Click] (Master: No cooldown!)`
+                      : activeItemIsCelestial
+                        ? `${weaponCfg.abilityName}: ${weaponCfg.abilityDesc} [F / Right-Click] (Celestial: 50% faster CD!)`
+                        : `${weaponCfg.abilityName}: ${weaponCfg.abilityDesc} [F / Right-Click] (5s cooldown)`
                 }
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={(e) => {
@@ -630,11 +691,15 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onAbility();
                 }}
                 className={`w-21 h-21 sm:w-23 sm:h-23 rounded-full flex flex-col items-center justify-center gap-0.5 border-3 shadow-lg transition-all whitespace-nowrap shrink-0 ${
-                  !weapon.isMaster && abilityCd > 0
+                  !activeItemIsMaster && abilityCd > 0
                     ? 'bg-[#261c14]/85 border-[#594a42] text-[#a8a29e] opacity-75 cursor-not-allowed'
-                    : weapon.isMaster
-                      ? 'bg-[#a16207] hover:bg-[#ca8a04] active:scale-95 border-[#fef08a] text-[#fefce8] shadow-[0_0_20px_rgba(250,204,21,0.55)] cursor-pointer'
-                      : 'bg-[#7e22ce] hover:bg-[#9333ea] active:scale-95 border-[#f0abfc] text-[#fef3c7] shadow-[0_0_18px_rgba(192,132,252,0.45)] cursor-pointer'
+                    : isHoldingPick
+                      ? 'bg-[#15803d] hover:bg-[#16a34a] active:scale-95 border-[#fef08a] text-[#fefce8] shadow-[0_0_20px_rgba(74,222,128,0.45)] cursor-pointer'
+                      : activeItemIsMaster
+                        ? 'bg-[#a16207] hover:bg-[#ca8a04] active:scale-95 border-[#fef08a] text-[#fefce8] shadow-[0_0_20px_rgba(250,204,21,0.55)] cursor-pointer'
+                        : activeItemIsCelestial
+                          ? 'bg-[#0e7490] hover:bg-[#0891b2] active:scale-95 border-[#a5f3fc] text-[#fefce8] shadow-[0_0_20px_rgba(34,211,238,0.5)] cursor-pointer'
+                          : 'bg-[#7e22ce] hover:bg-[#9333ea] active:scale-95 border-[#f0abfc] text-[#fef3c7] shadow-[0_0_18px_rgba(192,132,252,0.45)] cursor-pointer'
                 }`}
               >
                 <Zap className="w-6 h-6 sm:w-7 sm:h-7" />
@@ -642,7 +707,13 @@ export const GameHud: React.FC<GameHudProps> = ({
                   {abilityShort}
                 </span>
                 <span className="font-mono-num text-[11px] font-bold leading-none mt-0.5">
-                  {weapon.isMaster ? '∞ [F]' : abilityCd > 0 ? `${abilityCd.toFixed(1)}s` : '[F]'}
+                  {isHoldingPick && fortuneActive
+                    ? `${Math.ceil(hud.fortuneTimer ?? 0)}s`
+                    : activeItemIsMaster
+                      ? '∞ [F]'
+                      : abilityCd > 0
+                        ? `${abilityCd.toFixed(1)}s`
+                        : '[F]'}
                 </span>
               </button>
 
